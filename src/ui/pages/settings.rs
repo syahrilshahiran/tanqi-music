@@ -242,7 +242,7 @@ pub fn Settings() -> Element {
                 }
 
                 Toggle {
-                    label: "Desktop notifications",
+                    label: "Notifications",
                     description: "Notify me when a background analysis job finishes.",
                     checked: s.notifications_enabled,
                     on_change: move |v| save(AppSettings { notifications_enabled: v, ..settings() }),

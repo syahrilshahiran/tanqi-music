@@ -40,6 +40,11 @@ rm -f "$RES"/drawable/ic_launcher_background.xml "$RES"/drawable-v24/ic_launcher
 cp icons/android/mipmap-anydpi-v26/ic_launcher.xml "$RES"/mipmap-anydpi-v26/
 cp icons/android/values/ic_launcher_background.xml "$RES"/values/
 
+# dx always writes versionCode 1, but Android goes by that number to tell a newer app from an older one:
+# take it from the version in Cargo.toml (0.2.0 -> 200, 1.4.12 -> 10412).
+IFS=. read -r MAJOR MINOR PATCH < <(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml | head -1)
+sed -i "s/versionCode = [0-9]*/versionCode = $((MAJOR * 10000 + MINOR * 100 + PATCH))/" "$APP/app/build.gradle.kts"
+
 if [ "$MODE" = debug ]; then
   (cd "$APP" && ./gradlew assembleDebug -q)
   echo "$APP/app/build/outputs/apk/debug/app-debug.apk"

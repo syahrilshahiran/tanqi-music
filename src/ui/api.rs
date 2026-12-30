@@ -63,8 +63,8 @@ pub async fn remove_from_playlist(id: i64, position: i64) -> Result<(), String> 
     app_lib::run(async move { commands::remove_from_playlist(id, position) }).await
 }
 
-pub async fn move_in_playlist(id: i64, position: i64, delta: i64) -> Result<(), String> {
-    app_lib::run(async move { commands::move_in_playlist(id, position, delta) }).await
+pub async fn move_in_playlist(id: i64, from: i64, to: i64) -> Result<(), String> {
+    app_lib::run(async move { commands::move_in_playlist(id, from, to) }).await
 }
 
 pub async fn fetch_album_cover(artist: String, album: String, ids: Vec<String>) -> Result<bool, String> {
@@ -92,8 +92,24 @@ pub async fn send_notification(title: String, body: String, target: Option<Strin
     }
 }
 
-pub async fn download_itunes_artwork(url: String, suggested_name: String) -> Result<bool, String> {
-    app_lib::run(async move { commands::download_itunes_artwork(url, suggested_name).await }).await
+/// Saves a picture and answers where it went; `None` if the save dialog was cancelled.
+pub async fn download_itunes_artwork(url: String, suggested_name: String) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    {
+        let file = app_lib::run(async move { commands::fetch_itunes_artwork(url).await }).await?;
+        let mut save = dioxus::prelude::document::eval(&format!(
+            "dioxus.send(window.TqAndroid ? TqAndroid.savePicture({}, {}) : 'not available here')",
+            serde_json::to_string(&file).unwrap_or_default(),
+            serde_json::to_string(&suggested_name).unwrap_or_default(),
+        ));
+        let failed = save.recv::<String>().await.unwrap_or_else(|e| e.to_string());
+        let _ = std::fs::remove_file(&file);
+        if failed.is_empty() { Ok(Some("Pictures/Tanqi".to_string())) } else { Err(failed) }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        app_lib::run(async move { commands::download_itunes_artwork(url, suggested_name).await }).await
+    }
 }
 
 pub async fn get_lyrics_analysis(track_id: String) -> Result<Option<LyricsAnalysis>, String> {

@@ -12,13 +12,9 @@ impl Player {
             || resolve_next_index(idx, (self.queue)().len(), self.shuffle_order_if_on().as_ref(), repeat).is_some()
     }
 
+    /// Previous always has something to do while a Track is up: on the first one it restarts it.
     pub fn has_previous(&self) -> bool {
-        let Some(idx) = (self.current_index)() else { return false };
-        let len = (self.queue)().len();
-        match self.shuffle_order_if_on() {
-            Some(order) if order.len() == len => order.iter().position(|&i| i == idx).map(|p| p > 0).unwrap_or(false),
-            _ => idx > 0,
-        }
+        (self.current_index)().is_some()
     }
 
     pub(super) fn shuffle_order_if_on(&self) -> Option<Vec<usize>> {
@@ -29,8 +25,8 @@ impl Player {
         }
     }
 
-    /// Live position without subscribing the caller to updates.
-
+    /// Downloads/decodes the track after `index` ahead of time. A failure
+    /// just means that transition isn't gapless.
     pub(super) fn schedule_prefetch(&self, index: usize) {
         let mut this = *self;
         let queue = this.queue.peek().clone();
@@ -91,16 +87,23 @@ impl Player {
     /// positions: the shuffle order (rebuilt, with `after_current` placed
     /// right behind the playing track) and the gapless lookahead.
     pub(super) fn queue_edited(&self, queue: Vec<TrackSummary>, index: Option<usize>, after_current: Option<usize>) {
-        let mut this = *self;
-        if this.shuffle_order.peek().is_some() {
+        let order = self.shuffle_order.peek().is_some().then(|| {
             let mut order = build_shuffle_order(queue.len(), index.unwrap_or(0));
             if let (Some(ac), Some(cur)) = (after_current, index) {
                 order.retain(|&i| i != ac);
                 let at = order.iter().position(|&i| i == cur).map_or(0, |p| p + 1);
                 order.insert(at, ac);
             }
-            this.shuffle_order.set(Some(order));
-        }
+            order
+        });
+        self.set_queue(queue, index, order);
+    }
+
+    /// Swaps in an edited queue with its shuffle order, and fetches whatever is next now.
+    fn set_queue(&self, queue: Vec<TrackSummary>, index: Option<usize>, order: Option<Vec<usize>>) {
+        let mut this = *self;
+        this.cleared.set(None);
+        this.shuffle_order.set(order);
         this.queue.set(queue);
         this.current_index.set(index);
         self.reset_prefetch();
@@ -144,24 +147,44 @@ impl Player {
         self.queue_edited(queue, Some(if index < cur { cur - 1 } else { cur }), None);
     }
 
-    /// Moves the entry at `index` one place up (`-1`) or down (`1`).
-    pub fn move_in_queue(&self, index: usize, delta: i32) {
+    /// Moves the entry at `from` to sit at `to`. The shuffle order keeps its songs in the same order: only
+    /// their places in the list changed, so what has been played stays played.
+    pub fn move_in_queue(&self, from: usize, to: usize) {
         let Some(cur) = *self.current_index.peek() else { return };
         let mut queue = self.queue.peek().clone();
-        let to = index as i32 + delta;
-        if to < 0 || to as usize >= queue.len() || index >= queue.len() {
+        if from == to || from >= queue.len() || to >= queue.len() {
             return;
         }
-        let to = to as usize;
-        queue.swap(index, to);
-        let cur = if cur == index { to } else if cur == to { index } else { cur };
-        self.queue_edited(queue, Some(cur), None);
+        let track = queue.remove(from);
+        queue.insert(to, track);
+        let order = self.shuffle_order.peek().as_ref().map(|o| o.iter().map(|&i| index_after_move(i, from, to)).collect());
+        self.set_queue(queue, Some(index_after_move(cur, from, to)), order);
     }
 
-    /// Keeps only the playing track.
+    /// Keeps only the playing track. `undo_clear` brings the rest back, until the queue is changed again.
     pub fn clear_queue(&self) {
-        let Some(track) = self.current_track() else { return };
+        let mut this = *self;
+        let (Some(track), Some(index)) = (self.current_track(), *self.current_index.peek()) else { return };
+        let queue = self.queue.peek().clone();
+        if queue.len() < 2 {
+            return;
+        }
+        let before = ClearedQueue { queue, index, order: self.shuffle_order.peek().clone() };
         self.queue_edited(vec![track], Some(0), None);
+        this.cleared.set(Some(before));
+    }
+
+    /// How many songs `undo_clear` would bring back, if there is anything to undo.
+    pub fn cleared_count(&self) -> Option<usize> {
+        self.cleared.read().as_ref().map(|c| c.queue.len() - 1)
+    }
+
+    /// Puts back what `clear_queue` took out, around the song that is playing.
+    pub fn undo_clear(&self) {
+        let Some(before) = self.cleared.peek().clone() else { return };
+        // Shuffle may have been switched since: off needs no order, on needs one.
+        let order = (*self.shuffle.peek()).then(|| before.order.unwrap_or_else(|| build_shuffle_order(before.queue.len(), before.index)));
+        self.set_queue(before.queue, Some(before.index), order);
     }
 
     /// Jumps to the entry at `index`.

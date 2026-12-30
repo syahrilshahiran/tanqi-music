@@ -102,7 +102,13 @@ fn fill_tags(tags: &mut LocalTrackTags, rev: &symphonia::core::meta::MetadataRev
 }
 
 fn tag_value(rev: &symphonia::core::meta::MetadataRevision, key: symphonia::core::meta::StandardTagKey) -> Option<String> {
-    rev.tags().iter().find(|t| t.std_key == Some(key)).map(|t| t.value.to_string())
+    rev.tags().iter().find(|t| t.std_key == Some(key)).and_then(|t| clean(&t.value.to_string()))
+}
+
+/// WAV tags end in a NUL (often two, as padding) that is not part of the text. A tag with nothing left is no tag.
+fn clean(value: &str) -> Option<String> {
+    let text = value.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// Reads title/artist/album tags and a best-effort duration directly from a
@@ -172,7 +178,7 @@ mod tests {
         wav.extend_from_slice(&16u16.to_le_bytes());
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&data_len.to_le_bytes());
-        wav.extend(std::iter::repeat(0u8).take(data_len as usize));
+        wav.extend(std::iter::repeat_n(0u8, data_len as usize));
         wav
     }
 
@@ -191,6 +197,37 @@ mod tests {
         assert!(tags.title.is_none());
         assert!(tags.artist.is_none());
         assert!(tags.album.is_none());
+    }
+
+    #[test]
+    fn wav_tags_come_without_their_terminating_nul() {
+        // A LIST/INFO chunk as real encoders write it: NUL-terminated, padded to an even length.
+        let mut info = b"INFO".to_vec();
+        for (id, text) in [(b"INAM", "Format wav\0"), (b"IART", "Glass Orchard\0"), (b"IPRD", "\0")] {
+            info.extend_from_slice(id);
+            info.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            info.extend_from_slice(text.as_bytes());
+            if text.len() % 2 == 1 {
+                info.push(0);
+            }
+        }
+        let mut wav = silent_wav();
+        let mut list = b"LIST".to_vec();
+        list.extend_from_slice(&(info.len() as u32).to_le_bytes());
+        list.extend_from_slice(&info);
+        wav.splice(36..36, list); // between `fmt ` and `data`
+        let riff_len = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&riff_len.to_le_bytes());
+
+        let path = std::env::temp_dir().join(format!("tanqi-test-info-{}.wav", uuid::Uuid::new_v4()));
+        std::fs::write(&path, &wav).expect("should write temp file");
+        let tags = read_local_track_tags(&path);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(tags.title.as_deref(), Some("Format wav"));
+        assert_eq!(tags.artist.as_deref(), Some("Glass Orchard"));
+        assert_eq!(tags.album, None, "an empty tag counts as missing");
+        assert_eq!(tags.duration_ms, Some(1000));
     }
 
     #[test]

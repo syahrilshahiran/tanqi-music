@@ -2,9 +2,10 @@
 //! cover art, and hands the results to the Library store through
 //! `FolderScanner`. The store decides what is new, changed or gone.
 
-use crate::library_store::{FolderScanner, Found, ScannedTrack};
+use crate::library_store::{FolderScanner, Found, ScannedTrack, Walked};
 use crate::models::TrackSummary;
 use crate::{audio, local_ref, path_tags};
+use std::path::{Path, PathBuf};
 
 /// Audio file extensions recognized when scanning a local folder (and when
 /// browsing folders to add) - kept in one place so they can't drift apart.
@@ -26,7 +27,7 @@ pub struct FsScanner;
 impl FolderScanner for FsScanner {
     /// A folder that isn't a directory (an unmounted drive, say) is an
     /// error, so the store won't treat its absence as "all files deleted".
-    fn walk(&self, folder: &str) -> Result<Vec<Found>, String> {
+    fn walk(&self, folder: &str) -> Result<Walked, String> {
         if !STORAGE_READABLE.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(format!("{folder} can't be read: access to music was not allowed"));
         }
@@ -39,7 +40,8 @@ impl FolderScanner for FsScanner {
         if let Err(e) = std::fs::read_dir(root) {
             return Err(format!("{folder} can't be read: {e}"));
         }
-        Ok(scan_audio_folder(root)
+        let (paths, doubtful) = scan_audio_folder(root);
+        let files = paths
             .into_iter()
             .map(|path| {
                 let mtime = std::fs::metadata(&path)
@@ -50,10 +52,15 @@ impl FolderScanner for FsScanner {
                     .unwrap_or(0);
                 Found { id: local_ref::encode(&path), mtime, path }
             })
-            .collect())
+            .collect();
+        Ok(Walked { files, doubtful })
     }
 
-    fn read(&self, folder: &str, found: &Found) -> Result<ScannedTrack, String> {
+    fn read(&self, folder: &str, found: &Found) -> Result<Option<ScannedTrack>, String> {
+        if audio::path_is_web_page(&found.path) {
+            log::warn!("{} holds a web page, not audio; left for a later scan", found.path.display());
+            return Ok(None);
+        }
         let tags = audio::read_local_track_tags(&found.path);
         // Embedded art first, then a cover file in the track's folder.
         let cover_path = tags
@@ -61,41 +68,53 @@ impl FolderScanner for FsScanner {
             .as_ref()
             .and_then(cache_embedded_cover)
             .or_else(|| found.path.parent().and_then(find_local_cover_art));
-        Ok(resolve_track(std::path::Path::new(folder), &found.path, tags, cover_path))
+        Ok(Some(resolve_track(std::path::Path::new(folder), &found.path, tags, cover_path)))
     }
 }
 
-/// Recursively walks `root` collecting paths with a recognized audio
-/// extension (`LOCAL_AUDIO_EXTENSIONS`). Runs on a blocking thread (see
-/// caller) since it's synchronous file I/O. A directory that fails to read
-/// (permissions, a broken symlink, etc.) is skipped entirely rather than
-/// failing the whole scan.
-fn scan_audio_folder(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut found = Vec::new();
+/// Recursively walks `root` collecting the paths with a recognized audio
+/// extension (`LOCAL_AUDIO_EXTENSIONS`), and the paths it can't vouch for
+/// (see `Walked::doubtful`). Runs on a blocking thread (see caller) since
+/// it's synchronous file I/O. A directory that fails to read (permissions, a
+/// broken symlink, etc.) is skipped rather than failing the whole scan.
+fn scan_audio_folder(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut found, mut doubtful) = (Vec::new(), Vec::new());
     let mut stack = vec![root.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
+            doubtful.push(dir);
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
+        let (mut empty, mut failed) = (true, false);
+        for entry in entries {
+            empty = false;
+            let Ok(entry) = entry else {
+                failed = true;
                 continue;
+            };
+            let path = entry.path();
+            match std::fs::metadata(&path) {
+                Ok(m) if m.is_dir() => stack.push(path),
+                Ok(_) => {
+                    let is_audio = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|ext| LOCAL_AUDIO_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(ext)));
+                    if is_audio {
+                        found.push(path);
+                    }
+                }
+                // Listed but out of reach: no permission, or a link to a drive that isn't there.
+                Err(_) => doubtful.push(path),
             }
-            let is_audio = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|ext| LOCAL_AUDIO_EXTENSIONS.iter().any(|a| a.eq_ignore_ascii_case(ext)))
-                .unwrap_or(false);
-            if is_audio {
-                found.push(path);
-            }
+        }
+        if empty || failed {
+            doubtful.push(dir);
         }
     }
 
-    found
+    (found, doubtful)
 }
 
 /// Filenames (case-insensitive, checked in this order) recognized as
@@ -214,9 +233,10 @@ mod tests {
         std::fs::write(nested.join("cover.jpg"), b"fake").unwrap();
         std::fs::write(nested.join("notes.txt"), b"fake").unwrap();
 
-        let found = scan_audio_folder(&root);
+        let (found, doubtful) = scan_audio_folder(&root);
         let _ = std::fs::remove_dir_all(&root);
 
+        assert!(doubtful.is_empty());
         assert_eq!(found.len(), 2);
         assert!(found.iter().any(|p| p.file_name().unwrap() == "top-level.mp3"));
         assert!(found.iter().any(|p| p.file_name().unwrap() == "track.flac"));
@@ -227,7 +247,7 @@ mod tests {
         let root = temp_dir("scan-case");
         std::fs::write(root.join("shout.MP3"), b"fake").unwrap();
 
-        let found = scan_audio_folder(&root);
+        let (found, _) = scan_audio_folder(&root);
         let _ = std::fs::remove_dir_all(&root);
 
         assert_eq!(found.len(), 1);
@@ -235,8 +255,81 @@ mod tests {
 
     #[test]
     fn scan_of_a_nonexistent_folder_returns_empty_rather_than_panicking() {
-        let found = scan_audio_folder(std::path::Path::new("/nonexistent/tanqi-test-path"));
+        let (found, _) = scan_audio_folder(std::path::Path::new("/nonexistent/tanqi-test-path"));
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn a_rescan_that_gets_web_pages_keeps_what_it_knew_and_tries_again() {
+        use crate::db::Db;
+        use crate::library_store::LibraryStore;
+
+        let root = temp_dir("scan-web-page");
+        let song = root.join("song.mp3");
+        let write = |path: &std::path::Path, bytes: &[u8], mtime: u64| {
+            std::fs::write(path, bytes).unwrap();
+            let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(when).unwrap();
+        };
+        let store = LibraryStore::new(Db::in_memory().unwrap());
+        let folder = root.to_string_lossy().to_string();
+        write(&song, b"fake", 1_000);
+        store.add_folder(&folder, &FsScanner).unwrap();
+        let before = store.list_tracks().unwrap();
+
+        // The share starts answering with its sign-in page, for a known file and a new one.
+        write(&song, b"<!DOCTYPE html><title>Sign in</title>", 2_000);
+        write(&root.join("new.mp3"), b"<!DOCTYPE html><title>Sign in</title>", 2_000);
+        let s = store.scan_all(&FsScanner).unwrap().summary;
+        assert_eq!((s.added, s.updated, s.removed, s.kept), (0, 0, 0, 1));
+        assert_eq!(store.list_tracks().unwrap(), before);
+
+        write(&song, b"fake again", 3_000);
+        write(&root.join("new.mp3"), b"fake", 3_000);
+        let s = store.scan_all(&FsScanner).unwrap().summary;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!((s.added, s.updated, s.kept), (1, 1, 0));
+    }
+
+    /// The real scanner and store: one subfolder loses its files but stays (an unmounted drive), one can't
+    /// be read, one is a link whose target is gone, and one is really deleted.
+    #[cfg(unix)]
+    #[test]
+    fn a_rescan_keeps_tracks_in_subfolders_it_cannot_vouch_for() {
+        use crate::db::Db;
+        use crate::library_store::LibraryStore;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let base = temp_dir("scan-doubtful");
+        let (root, drive) = (base.join("music"), base.join("drive"));
+        for dir in [root.join("mount/Album"), root.join("locked"), root.join("deleted"), drive.clone()] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("song.mp3"), b"fake").unwrap();
+        }
+        std::fs::write(root.join("top.mp3"), b"fake").unwrap();
+        symlink(&drive, root.join("linked")).unwrap();
+
+        let store = LibraryStore::new(Db::in_memory().unwrap());
+        let folder = root.to_string_lossy().to_string();
+        assert_eq!(store.add_folder(&folder, &FsScanner).unwrap().added, 5);
+
+        std::fs::remove_dir_all(root.join("mount/Album")).unwrap();
+        std::fs::remove_dir_all(root.join("deleted")).unwrap();
+        std::fs::remove_dir_all(&drive).unwrap();
+        let locked = root.join("locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads a locked folder anyway, and then its Track is simply found.
+        let locked_is_readable = std::fs::read_dir(&locked).is_ok();
+
+        let report = store.scan_all(&FsScanner);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+
+        let summary = report.unwrap().summary;
+        assert_eq!((summary.removed, summary.kept), (1, if locked_is_readable { 2 } else { 3 }));
+        let ids: Vec<_> = store.list_tracks().unwrap().into_iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.iter().any(|id| id.contains("/deleted/")));
     }
 
     fn resolve(root: &str, path: &str, tags: audio::LocalTrackTags, cover: Option<&str>) -> ScannedTrack {

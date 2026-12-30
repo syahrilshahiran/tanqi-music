@@ -60,6 +60,11 @@ pub fn time_ago(iso: &str) -> String {
     format!("{}y ago", (day as f64 / 365.0).round() as i64)
 }
 
+/// "1 track", "24 tracks".
+pub fn plural(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
 /// "m:ss" (or "h:mm:ss" past an hour) from milliseconds.
 pub fn format_duration(ms: i64) -> String {
     format_seconds(ms as f64 / 1000.0)
@@ -86,4 +91,10 @@ pub fn format_bytes(bytes: u64) -> String {
         unit += 1;
     }
     if unit == 0 { format!("{bytes} B") } else { format!("{size:.1} {}", UNITS[unit]) }
+}
+
+/// A button's tooltip with the key that does the same: "Next (Ctrl+→)".
+pub fn with_key(label: &str, key: &str) -> String {
+    let key = if cfg!(target_os = "macos") { key.replace("Ctrl+", "⌘") } else { key.to_string() };
+    format!("{label} ({key})")
 }

@@ -36,13 +36,13 @@ The always-on-top **mini player** is a small window of its own:
 
 ### Phone
 
-Library, Now Playing, and a track's EQ analysis, in each skin:
+Library, Now Playing and the EQ page, in each skin:
 
 <p align="center">
-  <img src="docs/screenshots/phone.jpg" width="820" alt="Tanqi on a phone, dark: Library, Now Playing and an EQ analysis"/>
+  <img src="docs/screenshots/phone.jpg" width="820" alt="Tanqi on a phone, dark: Library, Now Playing and the EQ page"/>
 </p>
 <p align="center">
-  <img src="docs/screenshots/phone-silver.jpg" width="820" alt="Tanqi on a phone, silver: Library, Now Playing and an EQ analysis"/>
+  <img src="docs/screenshots/phone-silver.jpg" width="820" alt="Tanqi on a phone, silver: Library, Now Playing and the EQ page"/>
 </p>
 
 ## Features
@@ -54,7 +54,9 @@ Library, Now Playing, and a track's EQ analysis, in each skin:
   > **Treat these numbers as a hint, not a measurement.** BPM, key, loudness and above all the suggested EQ are estimates and can be wrong. They were tuned and checked **by ear, on in-ear monitors (IEMs), by one person**, with no calibrated microphone or reference, and the "usual range" comes from a small library. Your mileage may vary: on other gear or to other ears the suggestion can sound worse than no EQ, so fine-tune it, lower the strength, or switch it off.
 - 📝 **Lyrics that follow along**: synced lyrics from LRCLIB scroll with the song. The optional AI adds a vibe summary, notes on the lines worth explaining, topics, and an English translation.
 - 🔒 **Local and private**: no account, no tracking. The AI is your own [Ollama](https://ollama.com) by default, or a hosted provider with your own API key ([Privacy](#privacy)).
-- 📱🖥️ **Phone and desktop**: a tab bar, Now Playing and lock-screen controls on Android; media keys, MPRIS and an always-on-top mini player on Linux.
+- ▶️ **Playback that stays out of the way**: gapless, picks up where you left off, and skips a file it can't play instead of stopping. Drag songs to reorder the queue or a playlist, and undo clearing the queue.
+- 🖼️ **Cover art to keep**: look up a track's artwork and save it in the size you want (on Android to *Pictures/Tanqi*).
+- 📱🖥️ **Phone and desktop**: a tab bar, Now Playing and lock-screen controls on Android; media keys, MPRIS and an always-on-top mini player on Linux. Click the cover in the player bar to open the mini player, or Now Playing on a phone.
 - 🎛️ **A device, not a web page**: a dark skin and a light "silver" skin, mono type, raised keys, a volume knob.
 
 ## What's in it
@@ -66,11 +68,34 @@ Library, Now Playing, and a track's EQ analysis, in each skin:
 | **Lyrics** *(optional)* | Every track the AI has read, filterable by topic and by named person, place or thing |
 | **Settings** | Notifications, the optional features, EQ strength, the AI provider, the two prompts the AI is given, and a *Danger zone* to delete stored data by kind |
 
-Tap a track to play it. On a phone the **⋯** on a row opens its actions; on the desktop they appear when you hover.
+Tap anywhere on a track's row to play it. On a phone the **⋯** on a row opens its actions; on the desktop they appear when you hover. The Library reopens on the tab you left, in the order you chose.
+
+### Keyboard
+
+| Key | Does |
+|---|---|
+| **Space** | Play or pause |
+| **←** / **→** | Back or forward 5 seconds |
+| **Ctrl** + **←** / **→** | Previous or next song |
+| **/** or **Ctrl** + **F** | Jump to the Library's filter |
+| **↑** / **↓**, then **Enter** | Move through a list of songs, then play one |
+| **Esc** | Close the open window or panel |
 
 ## Install
 
-Builds aren't published yet, so build it yourself. Rust 1.85+ is needed and, on Debian or Ubuntu, `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libdbus-1-dev`.
+Download a build from the [releases page](https://github.com/syahrilshahiran/tanqi-music/releases):
+
+| File | For |
+|---|---|
+| `tanqi-music_<version>_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and newer: `sudo apt install ./tanqi-music_<version>_amd64.deb` also installs what it needs |
+| `tanqi-music_<version>_x86_64.AppImage` | Other 64-bit Linux systems from about 2024 on (glibc 2.39 or newer): make it executable and run it |
+| `tanqi-music-<version>-arm64.apk` | Android phones (64-bit ARM, Android 7+) |
+
+`SHA256SUMS` lists their checksums.
+
+## Build it yourself
+
+Rust 1.85+ is needed and, on Debian or Ubuntu, `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libdbus-1-dev`.
 
 ```bash
 # Run on Linux
@@ -101,7 +126,7 @@ icons/android-build.sh --release
 adb install -r target/dx/tanqi-music/release/android/app/app/build/outputs/apk/release/tanqi-music-release.apk
 ```
 
-On first launch it asks to read your music and show notifications. Then open the **gear** next to *Library*, choose **Folders**, and add your music folder. When you switch between the two targets, delete the old `jniLibs/<other arch>` folder under `target/dx/.../app/src/main/`, or the APK carries both.
+On first launch it asks to read your music and show notifications. Then choose your music folder on the welcome screen; you can add more later under **Folders**, behind the **gear** next to *Library*. When you switch between the two targets, delete the old `jniLibs/<other arch>` folder under `target/dx/.../app/src/main/`, or the APK carries both.
 
 ## Lyrics and the AI
 
@@ -132,7 +157,7 @@ Ollama has no password, so only do this on a network you trust.
 - **Very large files** (a 30-minute lossless mix, say) can run an Android phone out of memory.
 - **Android:** `icons/android-build.sh --release` makes a small (about 10 MB) signed APK, and without `--release` it makes a large debug one. The release one is signed with a key kept in `~/.config/tanqi/`, outside the repo.
 - **Windows, macOS and iOS** have never been built or tried.
-- If you refuse the music permission on Android, Tanqi says why the library is empty and links to the app's settings. It never deletes your library because access is missing.
+- If you refuse the music permission on Android, Tanqi says why the library is empty and links to the app's settings. It never deletes your library because access is missing, on Android or when a drive or network share isn't mounted.
 
 ## Where your data lives
 

@@ -170,7 +170,8 @@
 
   async function fetchDecode(url) {
     const resp = await fetch(url);
-    if (!resp.ok) throw new Error("couldn't load the audio file (HTTP " + resp.status + ")");
+    // The app answers a file it can't serve with the reason, in words for the listener.
+    if (!resp.ok) throw new Error((await resp.text()) || "couldn't load the audio file (HTTP " + resp.status + ")");
     const bytes = await resp.arrayBuffer();
     return await ctx().decodeAudioData(bytes);
   }
@@ -189,7 +190,7 @@
   function startTimer() {
     stopTimer();
     S.timer = setInterval(() => {
-      if (S.playing && !S.seeking) emit({ ev: "time", t: position() });
+      if (S.playing && !S.seeking) emit({ ev: "time", t: position(), playing: true });
     }, 250);
   }
   function stopTimer() {
@@ -218,6 +219,21 @@
     }
   }
 
+  // Every source that becomes the current one gets this, however it got there (started or promoted).
+  function onSourceEnded(source) {
+    if (S.source !== source) return;
+    if (S.scheduled) {
+      // Gapless handover. Don't wait for the timeout: a minimised webview throttles it.
+      const sch = S.scheduled;
+      clearTimeout(sch.timeout);
+      promote(sch.endCtx);
+      return;
+    }
+    stopTimer();
+    S.playing = false;
+    emit({ ev: "ended" });
+  }
+
   function playFrom(offset) {
     const c = ctx();
     if (c.state === "suspended") c.resume();
@@ -227,19 +243,7 @@
     const source = c.createBufferSource();
     source.buffer = S.buffer;
     source.connect(S.entry);
-    source.onended = () => {
-      if (S.source !== source) return;
-      if (S.scheduled) {
-        // Gapless handover. Don't wait for the timeout: a minimised webview throttles it.
-        const sch = S.scheduled;
-        clearTimeout(sch.timeout);
-        promote(sch.endCtx);
-        return;
-      }
-      stopTimer();
-      S.playing = false;
-      emit({ ev: "ended" });
-    };
+    source.onended = () => onSourceEnded(source);
     source.start(0, offset);
     S.source = source;
     S.startCtxTime = c.currentTime - offset;
@@ -276,13 +280,7 @@
     startTimer();
     setNorm(n.normDb);
     const source = sch.source;
-    source.onended = () => {
-      if (S.source !== source) return;
-      if (S.scheduled) return;
-      stopTimer();
-      S.playing = false;
-      emit({ ev: "ended" });
-    };
+    source.onended = () => onSourceEnded(source);
     emit({ ev: "promoted", key: n.key, duration: n.buffer.duration, waveform: peaks(n.buffer) });
   }
 
@@ -495,6 +493,56 @@
       if (S.volume && S.ctx) S.volume.gain.setTargetAtTime(S.volumeGain * factor, S.ctx.currentTime, 0.1);
     },
   };
+
+  // Space plays / pauses, wherever the focus is, except where it already means something: typing in a field,
+  // or pressing the control reached with Tab. A clicked button keeps the focus too, and there Space must not
+  // press it again: `data-keys` (boot.js) says which way the focus got there. On a song in a list Enter plays it
+  // (keys.js), so Space stays pause there too.
+  const FIELDS = "textarea, select, [contenteditable], input:not([type=range]):not([type=checkbox])";
+  function spaceIsOurs(e) {
+    if (e.code !== "Space" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return false;
+    const el = e.target;
+    if (!el || !el.closest) return true;
+    if (el.closest(FIELDS)) return false;
+    const pressed = "keys" in document.documentElement.dataset;
+    if (pressed && el.closest("button:not([data-row-main]), a, input[type=checkbox], [role=switch], [role=option]")) return false;
+    // The analysis window has a player of its own.
+    return !document.querySelector(".aam");
+  }
+  // Left / Right seek; with Ctrl (or Cmd) they go to the previous / next song. Not while typing, and plain
+  // arrows stay with a volume or EQ slider that has the focus. The seek bar is the exception: its own step
+  // is a tenth of a second.
+  const SEEK_SECONDS = 5;
+  const HELD_EVERY_MS = 150; // a held key seeks this often, as each seek restarts the sound
+  let lastSeek = 0;
+  function arrowKey(e) {
+    const way = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+    if (!way || e.altKey || e.shiftKey || document.querySelector(".aam")) return false;
+    const el = e.target;
+    const skip = e.ctrlKey || e.metaKey;
+    if (el && el.closest) {
+      if (el.closest(FIELDS)) return false;
+      if (!skip && el.closest("input[type=range]:not(.waveform__range), [role=slider]")) return false;
+    }
+    if (skip) {
+      if (!e.repeat) emit({ ev: way < 0 ? "previous" : "next" });
+    } else if (!e.repeat || e.timeStamp - lastSeek >= HELD_EVERY_MS) {
+      lastSeek = e.timeStamp;
+      emit({ ev: "seekBy", seconds: way * SEEK_SECONDS });
+    }
+    return true;
+  }
+  document.addEventListener("keydown", (e) => {
+    if (arrowKey(e)) {
+      e.preventDefault();
+      e.stopPropagation(); // the seek bar would take it for the start of a drag
+      return;
+    }
+    if (!spaceIsOurs(e)) return;
+    e.preventDefault(); // no page scroll, no button press
+    if (!e.repeat) emit({ ev: "toggle" });
+  }, true);
+  document.addEventListener("keyup", (e) => { if (spaceIsOurs(e)) e.preventDefault(); }, true);
 
   // Where the Rust-side protocol handler lives (see main.rs). WebKitGTK uses
   // `tq://localhost/...`; WebView2 rewrites custom schemes to http://tq.localhost, Android WebView to https://tq.localhost.

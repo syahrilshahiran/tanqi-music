@@ -3,8 +3,7 @@
 
 use crate::ui::{
     api,
-    components::{analyzed_track_card::AnalyzedTrackCard, filter_pill::FilterPill, lyrics_modal::LyricsModal},
-    Route,
+    components::{analysis_start::{use_analysis_updates, Analysis, AnalysisEmpty, AnalysisProgress}, analyzed_track_card::AnalyzedTrackCard, filter_pill::FilterPill, lyrics_modal::LyricsModal},
 };
 use app_lib::models::{LyricsAnalysis, TrackSummary};
 use dioxus::prelude::*;
@@ -109,13 +108,22 @@ pub fn Lyrics() -> Element {
     let mut loading = use_signal(|| true);
     let mut error = use_signal(|| None::<String>);
 
-    use_future(move || async move {
-        match api::list_analyzed_lyrics().await {
-            Ok(list) => analyzed.set(list),
-            Err(e) => error.set(Some(e)),
-        }
-        loading.set(false);
-    });
+    let load = move || {
+        spawn(async move {
+            match api::list_analyzed_lyrics().await {
+                Ok(list) => {
+                    error.set(None);
+                    // Same list, same page: writing it again would only redraw.
+                    if *analyzed.peek() != list {
+                        analyzed.set(list);
+                    }
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            loading.set(false);
+        });
+    };
+    use_analysis_updates(Analysis::Lyrics, move || analyzed.read().is_empty(), load);
 
     let topics = use_memo(move || aggregate_tags(&analyzed.read(), |a| &a.topics));
     let entities = use_memo(move || aggregate_tags(&analyzed.read(), |a| &a.entities));
@@ -148,14 +156,9 @@ pub fn Lyrics() -> Element {
             if loading() {
                 p { class: "text-muted-sm", "Loading…" }
             } else if total == 0 {
-                div { class: "topics-empty",
-                    h2 { class: "topics-empty__title", "Nothing analyzed yet" }
-                    p { class: "topics-empty__text",
-                        "Open a track's info panel and run the lyrics analysis. It will show up here, indexed by topic and entity."
-                    }
-                    Link { to: Route::Library {}, class: "btn-solid", "Go to Library" }
-                }
+                AnalysisEmpty { kind: Analysis::Lyrics }
             } else {
+                AnalysisProgress { kind: Analysis::Lyrics, on_refresh: move |_| load() }
                 input {
                     value: "{search_val}",
                     oninput: move |e| search.set(e.value()),

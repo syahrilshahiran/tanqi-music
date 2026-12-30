@@ -1,7 +1,7 @@
 use crate::http::Http;
 use crate::metadata::matches_artist;
 use crate::models::{ArtworkOption, ItunesTrackInfo};
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -9,7 +9,7 @@ const BASE_URL: &str = "https://itunes.apple.com/search";
 
 /// Matches the "NxNbb" size token in an iTunes/mzstatic artwork URL, e.g.
 /// the "100x100bb" in ".../100x100bb.jpg".
-static ARTWORK_SIZE_TOKEN: Lazy<Regex> = Lazy::new(|| Regex::new(r"\d+x\d+bb").unwrap());
+static ARTWORK_SIZE_TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+x\d+bb").unwrap());
 
 /// Sizes worth probing when listing what resolutions are actually
 /// available - the CDN accepts any size in the URL, but silently caps out

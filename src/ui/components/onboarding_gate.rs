@@ -1,4 +1,8 @@
-use crate::ui::{api, settings::save_settings, settings::use_settings};
+use crate::ui::{
+    api,
+    components::{folder_browser::FolderBrowser, modal::Modal},
+    settings::{save_settings, use_settings},
+};
 use app_lib::models::AppSettings;
 use dioxus::prelude::*;
 
@@ -54,6 +58,8 @@ fn FolderPicker(initial: AppSettings, on_done: EventHandler<()>) -> Element {
     let shared = use_settings();
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    // Android: choosing the folder in the app's own browser, as there is no native dialog.
+    let mut browsing = use_signal(|| false);
     // The optional features, ticked here and off until chosen: the main thing is a plain music player.
     let mut audio_on = use_signal(|| initial.audio_analysis_enabled);
     let mut lyrics_on = use_signal(|| initial.lyrics_ai_enabled);
@@ -79,28 +85,44 @@ fn FolderPicker(initial: AppSettings, on_done: EventHandler<()>) -> Element {
         }
     };
 
-    let pick = {
+    // Scans the chosen folder, or the one the native dialog answers with.
+    let add = {
         let finish = finish.clone();
-        move |_| {
+        move |chosen: Option<String>| {
             busy.set(true);
             error.set(None);
             let finish = finish.clone();
             spawn(async move {
-                match api::pick_local_audio_folder().await {
-                    Ok(None) => busy.set(false), // cancelled
-                    Ok(Some(folder)) => match app_lib::with_store(move |s| s.add_folder(&folder, &app_lib::scanner::FsScanner)).await {
-                        Ok(_) => finish(),
-                        Err(e) => {
-                            error.set(Some(e));
-                            busy.set(false);
-                        }
-                    },
+                let folder = match chosen {
+                    Some(folder) => Ok(Some(folder)),
+                    None => api::pick_local_audio_folder().await,
+                };
+                let added = match folder {
+                    Ok(None) => {
+                        busy.set(false); // cancelled
+                        return;
+                    }
+                    Ok(Some(folder)) => app_lib::with_store(move |s| s.add_folder(&folder, &app_lib::scanner::FsScanner)).await.map(|_| ()),
+                    Err(e) => Err(e),
+                };
+                match added {
+                    Ok(()) => finish(),
                     Err(e) => {
                         error.set(Some(e));
                         busy.set(false);
                     }
                 }
             });
+        }
+    };
+    let pick = {
+        let mut add = add.clone();
+        move |_| {
+            if cfg!(target_os = "android") {
+                browsing.set(true);
+            } else {
+                add(None);
+            }
         }
     };
 
@@ -160,6 +182,24 @@ fn FolderPicker(initial: AppSettings, on_done: EventHandler<()>) -> Element {
                     if busy() { "Scanning…" } else { "Choose music folder" }
                 }
                 button { onclick: move |_| finish(), disabled: busy(), class: "onboarding__skip", "Skip for now" }
+            }
+            if browsing() {
+                Modal {
+                    class: "folders",
+                    panel_class: "folders__panel",
+                    on_close: move |_| browsing.set(false),
+                    FolderBrowser {
+                        busy: busy(),
+                        on_cancel: move |_| browsing.set(false),
+                        on_pick: {
+                            let mut add = add.clone();
+                            move |path| {
+                                browsing.set(false);
+                                add(Some(path));
+                            }
+                        },
+                    }
+                }
             }
         }
     }

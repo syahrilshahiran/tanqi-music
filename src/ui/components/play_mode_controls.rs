@@ -25,6 +25,7 @@ pub fn PlayModeControls() -> Element {
             "aria-pressed": "{shuffle}",
             class: "dev-tag",
             span { class: "tag-icon", ShuffleIcon { size: 18 } }
+            span { class: "tag-label", "Shuffle" }
         }
         button {
             onclick: move |_| player.cycle_repeat(),
@@ -38,6 +39,7 @@ pub fn PlayModeControls() -> Element {
                     span { class: "tag-icon__one", "1" }
                 }
             }
+            span { class: "tag-label", "Repeat" }
         }
     }
 }

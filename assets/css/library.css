@@ -1,9 +1,8 @@
 /* Library page (src/ui/pages/library.rs): discography browser. */
-.library__header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 2rem; }
+.library__header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; }
 .library__title { margin-bottom: .25rem; }
 .library__alert { margin-bottom: 1rem; }
 
-.library__tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .library__tool-btn { font-size: .8125rem; line-height: 1.25rem; padding: .375rem .75rem; border: 1px solid var(--hairline); border-radius: 0; color: var(--color-zinc-600); flex-shrink: 0; transition: color .15s, background-color .15s, transform .1s; }
 .library__tool-btn:hover { background: var(--color-zinc-100); color: var(--color-zinc-900); }
 .library__tool-btn:active { transform: scale(.98); }
@@ -16,27 +15,25 @@
 :root.dark .library__import-ok { color: var(--color-green-400); }
 
 .library__filters { display: flex; flex-wrap: wrap; align-items: center; gap: 1.25rem; margin-bottom: 1.75rem; border-bottom: 1px solid var(--hairline); }
-.library__search { margin-left: auto; min-width: 12rem; padding: .375rem .625rem; margin-bottom: .5rem; font-size: .8125rem; border: 1px solid var(--hairline); border-radius: 0; background: var(--surface); outline: none; }
+/* Only there to group the tabs: they are laid out as part of the bar. */
+.library__tabs { display: contents; }
+.library__find { display: flex; align-items: center; gap: .5rem; margin-left: auto; margin-bottom: .5rem; }
+.library__clear { display: inline-flex; margin-top: 1rem; }
+.library__search { min-width: 12rem; padding: .375rem .625rem; font-size: .8125rem; border: 1px solid var(--hairline); border-radius: 0; background: var(--surface); outline: none; }
 .library__search:focus { border-color: var(--color-zinc-400); }
 
 .library__empty { text-align: center; padding: 7rem 0; }
 .library__empty-title { font-family: var(--font-serif); font-size: 1.75rem; letter-spacing: -.02em; margin-bottom: .5rem; }
 .library__empty-text { color: var(--color-zinc-500); margin: 0 auto 1.5rem; max-width: 26rem; }
 
-.library__folders { border: 1px solid var(--hairline); border-radius: 0; background: var(--surface); margin-bottom: 1.75rem; }
-.library__folder { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .625rem 1rem; font-size: .8125rem; }
-.library__folder + .library__folder { border-top: 1px solid var(--hairline); }
-.library__folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: .75rem; color: var(--color-zinc-600); }
-:root.dark .library__folder-path { color: var(--color-zinc-400); }
-.library__remove { font-size: .8125rem; color: var(--color-zinc-500); flex-shrink: 0; }
-.library__remove:hover { color: var(--color-red-600); }
-:root.dark .library__remove:hover { color: var(--color-red-300); }
 
 /* Artist / album grids */
 .library__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem 1.25rem; align-items: start; }
 @media (min-width: 560px) { .library__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 760px) { .library__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 960px) { .library__grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+/* Wider still: more covers, not bigger ones. */
+@media (min-width: 1280px) { .library__grid { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); } }
 .library__card { display: block; text-align: left; min-width: 0; }
 .library__card-img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; margin-bottom: .75rem; border: 1px solid var(--hairline); transition: box-shadow .2s, transform .2s; }
 .library__card:hover .library__card-img { box-shadow: 0 2px 8px rgba(0,0,0,.04); transform: translateY(-1px); }
@@ -66,12 +63,19 @@
 
 /* Track rows */
 .library__tracks { display: flex; flex-direction: column; }
+/* Moving down a list with the arrow keys stops short of the top bar and the player. */
+.library__row, .library__row-body { scroll-margin: 5rem 0 calc(var(--chrome-bottom, 5.25rem) + 1rem); }
 .library__row { display: flex; align-items: center; gap: .875rem; padding: .625rem .5rem; border-bottom: 1px solid var(--hairline); transition: background-color .15s; }
 .library__row:hover, .library__row--current { background: var(--color-zinc-100); }
 :root.dark .library__row:hover, :root.dark .library__row--current { background: var(--color-zinc-900); }
 .library__row--current .library__row-title { font-weight: 600; }
 .library__row-num { width: 1.5rem; display: flex; justify-content: flex-end; font-family: var(--font-mono); font-size: .75rem; color: var(--color-zinc-500); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .library__row-body { flex: 1; min-width: 0; }
+/* A song plays from anywhere on its row: the part that plays it reaches under everything but the buttons. */
+.library__row[data-row] { position: relative; }
+.library__row[data-row] > .library__row-body { cursor: pointer; }
+.library__row[data-row] > .library__row-body::after { content: ""; position: absolute; inset: 0; }
+.library__row[data-row] > :is(button, .add-to-playlist) { position: relative; z-index: 1; }
 .library__row-title { font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library__row-sub { font-size: .75rem; color: var(--color-zinc-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root.dark .library__row-sub { color: var(--color-zinc-400); }
@@ -103,7 +107,7 @@
 
 /* Favorite heart stays visible once set; "Play next" is a small mono tag. */
 .library__row-fav--on { opacity: 1; color: var(--color-zinc-100); }
-.library__row-next { width: auto; padding: 0 .4rem; font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; }
+.library__row-next { width: auto; padding: 0 .4rem; font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; }
 
 /* Playlists. */
 .playlists__new { display: flex; gap: .5rem; margin-bottom: 1rem; }
@@ -120,11 +124,11 @@
 /* "+" menu. */
 .add-to-playlist { position: relative; flex-shrink: 0; }
 .add-to-playlist__menu { position: absolute; right: 0; top: 100%; z-index: 40; width: 15rem; max-height: 18rem; overflow-y: auto; background: #000; border: 1px solid var(--line); border-radius: .4rem !important; box-shadow: 0 8px 30px rgba(0,0,0,.4); font-family: var(--font-mono); }
-.add-to-playlist__item { display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; padding: .45rem .6rem; font-size: .6875rem; letter-spacing: .06em; text-transform: uppercase; color: #d6d6d9; }
+.add-to-playlist__item { display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; padding: .45rem .6rem; font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: #d6d6d9; }
 .add-to-playlist__item:hover { background: #111113; color: #fff; }
 .add-to-playlist__count { color: var(--color-zinc-500); }
 .add-to-playlist__new { display: flex; gap: .3rem; padding: .5rem .6rem; border-top: 1px solid var(--line); }
-.add-to-playlist__new input { flex: 1; min-width: 0; padding: .3rem .4rem; font-size: .6875rem; }
+.add-to-playlist__new input { flex: 1; min-width: 0; padding: .3rem .4rem; font-size: .75rem; }
 
 /* A row's "+" menu must paint over the rows below it. Rows are animated, so
  * each is its own stacking context; lift the one that has a menu open. */

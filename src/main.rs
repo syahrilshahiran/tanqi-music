@@ -14,7 +14,11 @@ use std::borrow::Cow;
 
 const MAIN_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/main.css"));
 const BOOT_JS: &str = include_str!("../assets/boot.js");
+const KEYS_JS: &str = include_str!("../assets/keys.js");
 const ENGINE_JS: &str = include_str!("../assets/engine.js");
+const REORDER_JS: &str = include_str!("../assets/reorder.js");
+const DISMISS_JS: &str = include_str!("../assets/dismiss.js");
+const DRAWER_JS: &str = include_str!("../assets/drawer.js");
 const PREVIEW_JS: &str = include_str!("../assets/preview.js");
 
 fn main() {
@@ -28,7 +32,7 @@ fn main() {
     app_lib::init_backend();
 
     let head = format!(
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><style>{MAIN_CSS}</style><script>{BOOT_JS}</script><script>{ENGINE_JS}</script><script>{PREVIEW_JS}</script>"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><style>{MAIN_CSS}</style><script>{BOOT_JS}</script><script>{KEYS_JS}</script><script>{ENGINE_JS}</script><script>{REORDER_JS}</script><script>{DISMISS_JS}</script><script>{DRAWER_JS}</script><script>{PREVIEW_JS}</script>"
     );
 
     let mut cfg = Config::new().with_custom_head(head).with_asynchronous_custom_protocol("tq", |_id, request, responder| {
@@ -109,10 +113,44 @@ async fn handle_protocol(uri: &str) -> Response<Cow<'static, [u8]>> {
                 return respond(403, "text/plain", b"not a servable file type".to_vec());
             }
             match tokio::fs::read(&file).await {
+                // The body of a failure is what the player shows (`fetchDecode` in engine.js).
+                Ok(bytes) if mime.starts_with("audio/") && app_lib::audio::is_web_page(&bytes) => {
+                    log::warn!("{file} holds a web page, not audio");
+                    respond(502, "text/plain", app_lib::audio::WEB_PAGE_MESSAGE.into())
+                }
                 Ok(bytes) => respond(200, mime, bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    respond(404, "text/plain", b"the file isn't there. It may have moved, or its drive or network share isn't connected.".to_vec())
+                }
                 Err(e) => respond(404, "text/plain", e.to_string().into_bytes()),
             }
         }
         _ => respond(404, "text/plain", b"not found".to_vec()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn get(path: &std::path::Path) -> (u16, String) {
+        let uri = format!("tq://localhost/file?path={}", urlencoding::encode(path.to_str().unwrap()));
+        let r = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(handle_protocol(&uri));
+        (r.status().as_u16(), String::from_utf8_lossy(r.body()).into_owned())
+    }
+
+    #[test]
+    fn a_web_page_named_like_a_song_is_refused_with_a_reason() {
+        let dir = std::env::temp_dir().join(format!("tanqi-protocol-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (page, song, gone) = (dir.join("page.flac"), dir.join("song.flac"), dir.join("gone.flac"));
+        std::fs::write(&page, "<!DOCTYPE html><title>Sign in</title>").unwrap();
+        std::fs::write(&song, "fLaC and the rest").unwrap();
+        let got = (get(&page), get(&song), get(&gone));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got.0, (502, app_lib::audio::WEB_PAGE_MESSAGE.to_string()));
+        assert_eq!(got.1, (200, "fLaC and the rest".to_string()));
+        assert_eq!(got.2 .0, 404);
+        assert!(got.2 .1.contains("isn't there"), "{}", got.2 .1);
     }
 }

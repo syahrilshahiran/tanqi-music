@@ -621,7 +621,7 @@ mod tests {
         add_to_playlist(&conn, id, &["b".to_string(), "d".to_string()]).unwrap();
         assert_eq!(list_playlists(&conn).unwrap()[0].track_ids, ["a", "b", "c", "d"]);
 
-        move_in_playlist(&conn, id, 3, -1).unwrap();
+        move_in_playlist(&conn, id, 3, 2).unwrap();
         assert_eq!(list_playlists(&conn).unwrap()[0].track_ids, ["a", "b", "d", "c"]);
 
         remove_from_playlist(&conn, id, 1).unwrap();
@@ -630,6 +630,31 @@ mod tests {
 
         delete_playlist(&conn, id).unwrap();
         assert!(list_playlists(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_playlist_entry_moves_to_any_place_and_leaves_other_playlists_alone() {
+        let conn = test_conn();
+        let ids: Vec<String> = ["a", "b", "c", "d", "e"].iter().map(|s| s.to_string()).collect();
+        let (id, other) = (create_playlist(&conn, "A").unwrap(), create_playlist(&conn, "B").unwrap());
+        add_to_playlist(&conn, other, &ids).unwrap();
+        for from in 0..5 {
+            for to in 0..5 {
+                conn.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", [id]).unwrap();
+                add_to_playlist(&conn, id, &ids).unwrap();
+                move_in_playlist(&conn, id, from, to).unwrap();
+                let mut expected = ids.clone();
+                let moved = expected.remove(from as usize);
+                expected.insert(to as usize, moved);
+                assert_eq!(list_playlists(&conn).unwrap()[0].track_ids, expected, "{from} to {to}");
+            }
+        }
+        let before = list_playlists(&conn).unwrap();
+        for (from, to) in [(0, 5), (5, 0), (-1, 2), (2, -1)] {
+            move_in_playlist(&conn, id, from, to).unwrap();
+        }
+        assert_eq!(list_playlists(&conn).unwrap()[0].track_ids, before[0].track_ids);
+        assert_eq!(list_playlists(&conn).unwrap()[1].track_ids, ids);
     }
 
     #[test]
@@ -653,7 +678,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tanqi-db-reader-{}", std::process::id()));
         let db = Db::with_reader(init_db(&dir).unwrap(), open_reader(&dir).unwrap());
         db.with(|c| set_favorite(c, "a", true)).unwrap();
-        assert_eq!(db.read(|c| list_favorite_ids(c)).unwrap(), vec!["a".to_string()]);
+        assert_eq!(db.read(list_favorite_ids).unwrap(), vec!["a".to_string()]);
         // The reader is read-only.
         assert!(db.read(|c| c.execute("DELETE FROM favorites", [])).is_err());
         std::fs::remove_dir_all(&dir).ok();

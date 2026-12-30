@@ -2,8 +2,9 @@ use crate::ui::{
     compact::use_compact,
     components::{
         device::{rim_ticks, VolumeKnob},
+        dismiss::use_dismiss,
         eq_controls::EqControls,
-        eq_toggle::{EqToggle, HeadphoneToggle},
+        eq_toggle::{use_analyze_prompt, AnalyzeTrackConfirm, EqToggle, HeadphoneToggle},
         lyrics_panel::{DisplayLyric, LyricsBody, TranslationControls},
         icons::{CloseIcon, ExpandIcon, HeartIcon, LyricsIcon, MinimizeIcon, QueueIcon, MuteIcon, PauseIcon, PlayIcon, RepeatIcon, ShuffleIcon, SkipBackIcon, SkipNextIcon, SlidersIcon, StopIcon, VolumeIcon},
         queue_panel::QueueList,
@@ -11,6 +12,7 @@ use crate::ui::{
         waveform::Waveform,
     },
     player::{use_player, RepeatMode},
+    util::with_key,
 };
 use dioxus::prelude::*;
 
@@ -49,11 +51,15 @@ pub fn CompactMusicWidget() -> Element {
     let mut show_eq_panel = use_signal(|| false);
     let mut show_lyrics = use_signal(|| false);
     let mut show_queue = use_signal(|| false);
+    // Escape closes these. The lyrics take the platter's place rather than covering anything, so their root is the
+    // whole widget: using its other controls leaves them up.
+    let (eq_id, lyrics_id, queue_id) = (use_dismiss(show_eq_panel), use_dismiss(show_lyrics), use_dismiss(show_queue));
     let favorites = crate::ui::favorites::use_favorites();
     let features = crate::ui::settings::use_features();
 
     let compact_peaks = use_memo(move || resample_peaks(&(player.waveform)(), 32));
     let ticks = use_hook(rim_ticks);
+    let mut asking = use_analyze_prompt();
 
     let track = player.current_track();
     let (is_playing, loading, duration) = ((player.is_playing)(), (player.loading)(), (player.duration)());
@@ -84,6 +90,7 @@ pub fn CompactMusicWidget() -> Element {
 
     rsx! {
         div {
+            id: "{lyrics_id}",
             class: "{root_class}",
             // No window frame in this mode, so the body is the drag handle;
             // the controls below stop the event so using them doesn't move it.
@@ -204,9 +211,9 @@ pub fn CompactMusicWidget() -> Element {
                 // EQ and volume.
                 div { class: "cmw__tools", onmousedown: |e| e.stop_propagation(),
                     div { class: "cmw__group",
-                        EqToggle {}
+                        EqToggle { on_ask: move |t| asking.set(Some(t)), on_add_headphone: move |_| show_eq_panel.set(true) }
                         if features.audio {
-                            HeadphoneToggle {}
+                            HeadphoneToggle { on_add: move |_| show_eq_panel.set(true) }
                         }
                         button {
                             onclick: move |_| show_eq_panel.set(true),
@@ -266,13 +273,13 @@ pub fn CompactMusicWidget() -> Element {
                     }
                 }
 
-                // The keys, and the volume fader beside them.
+                // The keys, and the volume knob beside them.
                 div { class: "cmw__deck", onmousedown: |e| e.stop_propagation(),
                     div { class: "cmw__keys",
                         button {
                             onclick: move |_| player.play_previous(),
                             disabled: !has_previous,
-                            title: "Previous",
+                            title: with_key("Previous", "Ctrl+←"),
                             "aria-label": "Previous",
                             class: "dev-key",
                             SkipBackIcon { size: 20 }
@@ -280,7 +287,7 @@ pub fn CompactMusicWidget() -> Element {
                         button {
                             onclick: move |_| player.toggle_play_pause(),
                             disabled: loading || !has_track,
-                            title: if is_playing { "Pause" } else { "Play" },
+                            title: with_key(if is_playing { "Pause" } else { "Play" }, "Space"),
                             "aria-label": if is_playing { "Pause" } else { "Play" },
                             class: "dev-key",
                             if loading {
@@ -302,7 +309,7 @@ pub fn CompactMusicWidget() -> Element {
                         button {
                             onclick: move |_| player.play_next(),
                             disabled: !has_next,
-                            title: "Next",
+                            title: with_key("Next", "Ctrl+→"),
                             "aria-label": "Next",
                             class: "dev-key",
                             SkipNextIcon { size: 20 }
@@ -312,8 +319,14 @@ pub fn CompactMusicWidget() -> Element {
                 }
             }
 
+            // Using the question must not drag the window either.
+            div { style: "display: contents", onmousedown: |e| e.stop_propagation(),
+                AnalyzeTrackConfirm { asking }
+            }
+
             if show_queue() {
                 div {
+                    id: "{queue_id}",
                     class: "modal-scrim cmw__scrim",
                     onmousedown: |e| e.stop_propagation(),
                     onclick: move |_| show_queue.set(false),
@@ -325,6 +338,7 @@ pub fn CompactMusicWidget() -> Element {
 
             if show_eq_panel() {
                 div {
+                    id: "{eq_id}",
                     class: "modal-scrim cmw__scrim",
                     onmousedown: |e| e.stop_propagation(),
                     onclick: move |_| show_eq_panel.set(false),

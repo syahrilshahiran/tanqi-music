@@ -112,6 +112,8 @@ pub fn Waveform(peaks: Vec<f32>, duration: f64, on_seek: EventHandler<f64>, set_
                 onkeyup: move |_| release(),
                 disabled: duration == 0.0,
                 class: "waveform__range",
+                title: "Seek (← and → move 5 seconds)",
+                "aria-label": "Seek",
             }
         }
 

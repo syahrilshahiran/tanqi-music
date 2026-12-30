@@ -99,13 +99,14 @@ pub fn QueueIcon(size: Option<u32>) -> Element {
 }
 
 #[component]
-pub fn ChevronUpIcon(size: Option<u32>) -> Element {
-    rsx! { Svg { d: "M6 15l6-6 6 6", size } }
-}
-
-#[component]
 pub fn ChevronDownIcon(size: Option<u32>) -> Element {
     rsx! { Svg { d: "M6 9l6 6 6-6", size } }
+}
+
+/// Two bars: something to take hold of and drag.
+#[component]
+pub fn GripIcon(size: Option<u32>) -> Element {
+    rsx! { Svg { d: "M5 9h14M5 15h14", size } }
 }
 
 #[component]

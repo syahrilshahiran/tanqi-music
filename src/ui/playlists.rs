@@ -85,11 +85,12 @@ impl Playlists {
         });
     }
 
-    pub fn move_track(&self, id: i64, position: usize, delta: i64) {
+    /// Moves the entry at `from` to sit at `to` (places in the stored playlist).
+    pub fn move_track(&self, id: i64, from: usize, to: usize) {
         let this = *self;
         // On the root scope: the sheet or menu that asked may close before this finishes.
         dioxus::core::spawn_forever(async move {
-            let _ = api::move_in_playlist(id, position as i64, delta).await;
+            let _ = api::move_in_playlist(id, from as i64, to as i64).await;
             this.reload().await;
         });
     }

@@ -1,6 +1,6 @@
 /* NavBar (src/ui/components/navbar.rs) */
 .navbar { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--background) 88%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--hairline); }
-.navbar__inner { max-width: 64rem; margin: 0 auto; padding: 0 1.5rem; height: 3.5rem; display: flex; align-items: center; gap: 2rem; }
+.navbar__inner { max-width: var(--page-w); margin: 0 auto; padding: 0 1.5rem; height: 3.5rem; display: flex; align-items: center; gap: 2rem; }
 .navbar__brand { font-family: var(--font-serif); font-size: 1.25rem; font-weight: 500; letter-spacing: -.02em; }
 .navbar__nav { display: flex; align-items: center; gap: .25rem; }
 .navbar__link { padding: .375rem .75rem; font-size: .875rem; color: var(--color-zinc-500); border-radius: 0; transition: color .15s, background-color .15s; }

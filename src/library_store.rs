@@ -12,14 +12,15 @@ use crate::library::{self, Library};
 use crate::models::{MissingCover, Track, ScanSummary, TrackSummary};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Bump when the scanner learns to read something new. A library last
 /// scanned by an older version is re-read in full on the next `scan_all`,
 /// so new abilities reach existing libraries.
 /// v2: embedded cover art, more cover file names.
 /// v3: tags inferred from the folder layout when a file has none.
-const SCAN_VERSION: i64 = 3;
+/// v4: WAV tags without the NUL they end in.
+const SCAN_VERSION: i64 = 4;
 
 /// Tracks written per transaction. A failed chunk rolls back as a unit;
 /// chunks already committed stay, so an interrupted Scan resumes by mtime.
@@ -31,6 +32,16 @@ pub struct Found {
     pub mtime: i64,
     /// Opaque to the store; handed back to `FolderScanner::read`.
     pub path: PathBuf,
+}
+
+/// What walking a Library folder turned up.
+#[derive(Default)]
+pub struct Walked {
+    /// Every audio file seen.
+    pub files: Vec<Found>,
+    /// Paths below the folder that can't be vouched for: unreadable, or an empty folder (which is what an
+    /// unmounted drive leaves behind). Not seeing a file under one of these doesn't mean it was deleted.
+    pub doubtful: Vec<PathBuf>,
 }
 
 /// What reading one file produced. The store adds the folder and mtime.
@@ -47,8 +58,10 @@ pub struct ScannedTrack {
 pub trait FolderScanner {
     /// Every audio file under `folder`. `Err` means the folder can't be read
     /// (an unmounted drive): the store then removes nothing from it.
-    fn walk(&self, folder: &str) -> Result<Vec<Found>, String>;
-    fn read(&self, folder: &str, found: &Found) -> Result<ScannedTrack, String>;
+    fn walk(&self, folder: &str) -> Result<Walked, String>;
+    /// `None` means the file holds something other than music for now (a network share answering with its
+    /// error page): a Track already known keeps its details, a new one waits for a later scan.
+    fn read(&self, folder: &str, found: &Found) -> Result<Option<ScannedTrack>, String>;
 }
 
 /// Outcome of `scan_all`. Folders that couldn't be reconciled are listed in
@@ -203,6 +216,7 @@ impl LibraryStore {
                     report.summary.added += s.added;
                     report.summary.updated += s.updated;
                     report.summary.removed += s.removed;
+                    report.summary.kept += s.kept;
                     report.summary.total += s.total;
                 }
                 Err(e) => {
@@ -220,20 +234,34 @@ impl LibraryStore {
     /// Brings one folder's rows in line with what the scanner found: reads
     /// only new or changed files (all of them if the scan version is stale),
     /// writes them in chunks, then drops rows for files that are gone.
-    fn reconcile(&self, folder: &str, found: Vec<Found>, scanner: &dyn FolderScanner) -> Result<ScanSummary, StoreError> {
+    fn reconcile(&self, folder: &str, walked: Walked, scanner: &dyn FolderScanner) -> Result<ScanSummary, StoreError> {
+        let Walked { files: found, doubtful } = walked;
         let (known, stale) = self.db.with(|c| {
             Ok::<_, rusqlite::Error>((library_mtimes(c, folder)?, scan_version(c) < SCAN_VERSION))
         })?;
+        // An unmounted drive usually leaves its mount point behind as an empty, readable folder.
+        // That looks the same as every file having been deleted, and guessing wrong would also lose
+        // the analyses, so the Tracks stay until the user removes the folder.
+        if found.is_empty() && !known.is_empty() {
+            return Err(StoreError::Scanner(format!("{folder} is empty; its drive may not be mounted, so its tracks were kept")));
+        }
         let mut summary = ScanSummary { total: found.len(), ..Default::default() };
         let mut seen = HashSet::with_capacity(found.len());
         let mut pending: Vec<(i64, ScannedTrack)> = Vec::new();
+        let mut not_music: Vec<String> = Vec::new();
 
         for f in &found {
             seen.insert(f.id.as_str());
             if !stale && known.get(&f.id) == Some(&f.mtime) {
                 continue;
             }
-            let scanned = scanner.read(folder, f).map_err(StoreError::Scanner)?;
+            let Some(scanned) = scanner.read(folder, f).map_err(StoreError::Scanner)? else {
+                // Its stored mtime stays as it was, so the next scan tries again.
+                if known.contains_key(&f.id) {
+                    not_music.push(f.id.clone());
+                }
+                continue;
+            };
             pending.push((f.mtime, scanned));
             if pending.len() >= CHUNK {
                 self.flush(folder, &mut pending, &mut summary)?;
@@ -241,9 +269,28 @@ impl LibraryStore {
         }
         self.flush(folder, &mut pending, &mut summary)?;
 
-        // Only a folder the scanner could walk gets here, so a vanished
-        // drive never empties its tracks.
-        let gone: Vec<String> = known.into_keys().filter(|id| !seen.contains(id.as_str())).collect();
+        // Only a folder that could be walked and still holds audio gets here,
+        // so a vanished drive never empties its tracks.
+        // The same goes for a drive mounted further down: see `Walked::doubtful`.
+        let (mut kept, gone): (Vec<String>, Vec<String>) = known
+            .into_keys()
+            .filter(|id| !seen.contains(id.as_str()))
+            .partition(|id| is_under_any(id, &doubtful));
+        kept.extend(not_music);
+        if stale {
+            // This pass will count as complete without having read these: forget their
+            // mtime, so they are read when their files are back.
+            for chunk in kept.chunks(CHUNK) {
+                self.db.with(|c| {
+                    let tx = c.unchecked_transaction()?;
+                    for id in chunk {
+                        tx.execute("UPDATE tracks SET mtime = NULL WHERE id = ?1", params![id])?;
+                    }
+                    tx.commit()
+                })?;
+            }
+        }
+        summary.kept = kept.len();
         for chunk in gone.chunks(CHUNK) {
             self.db.with(|c| {
                 let tx = c.unchecked_transaction()?;
@@ -278,6 +325,13 @@ impl LibraryStore {
         pending.clear();
         Ok(())
     }
+}
+
+/// Whether the file a Track id names is one of `paths` or somewhere below one.
+fn is_under_any(id: &str, paths: &[PathBuf]) -> bool {
+    // Ids hold the path as lossy text, so compare against the same.
+    crate::local_ref::decode(id)
+        .is_some_and(|file| paths.iter().any(|p| Path::new(file).starts_with(&*p.to_string_lossy())))
 }
 
 // ---------- SQL ----------
@@ -426,6 +480,7 @@ mod tests {
     #[derive(Default)]
     struct FakeScanner {
         folders: RefCell<HashMap<String, Result<Vec<(String, i64)>, String>>>,
+        doubtful: RefCell<Vec<PathBuf>>,
         reads: RefCell<Vec<String>>,
         cover: RefCell<Option<String>>,
     }
@@ -453,25 +508,26 @@ mod tests {
     }
 
     impl FolderScanner for FakeScanner {
-        fn walk(&self, folder: &str) -> Result<Vec<Found>, String> {
-            self.folders.borrow()[folder].clone().map(|files| {
-                files
+        fn walk(&self, folder: &str) -> Result<Walked, String> {
+            self.folders.borrow()[folder].clone().map(|files| Walked {
+                doubtful: self.doubtful.borrow().clone(),
+                files: files
                     .into_iter()
                     .map(|(name, mtime)| Found {
                         id: FakeScanner::id(folder, &name),
                         mtime,
                         path: PathBuf::from(format!("{folder}/{name}")),
                     })
-                    .collect()
+                    .collect(),
             })
         }
-        fn read(&self, _folder: &str, found: &Found) -> Result<ScannedTrack, String> {
+        fn read(&self, _folder: &str, found: &Found) -> Result<Option<ScannedTrack>, String> {
             self.reads.borrow_mut().push(found.id.clone());
             let name = found.path.file_name().unwrap().to_string_lossy().to_string();
             let mut track = sample_track(&found.id);
             track.title = name;
             track.thumbnail_url = self.cover.borrow().clone();
-            Ok(ScannedTrack { track, album_artist: Some("Band".into()), track_no: Some(2), disc_no: Some(1), year: Some(2001) })
+            Ok(Some(ScannedTrack { track, album_artist: Some("Band".into()), track_no: Some(2), disc_no: Some(1), year: Some(2001) }))
         }
     }
 
@@ -617,6 +673,79 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_turns_up_empty_keeps_its_tracks_and_analyses() {
+        let store = store();
+        let scanner = FakeScanner::with("/m", &[("a.flac", 1), ("b.flac", 1)]);
+        store.add_folder("/m", &scanner).unwrap();
+        store
+            .db
+            .with(|c| {
+                c.execute_batch(
+                    "INSERT INTO audio_analysis (track_id, bass_db, mid_db, treble_db, overall_db, created_at)
+                         VALUES ('local:/m/a.flac', 0, 0, 0, 0, 'x');
+                     INSERT INTO lyrics_analysis (track_id, vibe_summary, annotations, lines, model, created_at)
+                         VALUES ('local:/m/a.flac', 'Upbeat.', '[]', '[]', 'qwen3:8b', 'x');
+                     INSERT INTO lyrics_translation (track_id, lines, translations, model, created_at)
+                         VALUES ('local:/m/a.flac', '[]', '[]', 'qwen3:8b', 'x');",
+                )
+            })
+            .unwrap();
+
+        scanner.set("/m", &[]); // the drive is not mounted: its mount point is an empty folder
+        let report = store.scan_all(&scanner).unwrap();
+
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.summary.removed, 0);
+        assert_eq!(titles(&store), vec!["a.flac", "b.flac"]);
+        for table in ["audio_analysis", "lyrics_analysis", "lyrics_translation"] {
+            let rows: i64 = store.db.with(|c| c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))).unwrap();
+            assert_eq!(rows, 1, "{table}");
+        }
+
+        // Mounted again: nothing was lost, so nothing is new.
+        scanner.set("/m", &[("a.flac", 1), ("b.flac", 1)]);
+        let back = store.scan_all(&scanner).unwrap();
+        assert!(back.failed.is_empty());
+        assert_eq!((back.summary.added, back.summary.removed), (0, 0));
+    }
+
+    #[test]
+    fn only_tracks_under_a_doubtful_subfolder_are_kept() {
+        let store = store();
+        let scanner = FakeScanner::with("/m", &[("a.flac", 1), ("b.flac", 1), ("usb/c.flac", 1), ("usb2/d.flac", 1)]);
+        store.add_folder("/m", &scanner).unwrap();
+        store.scan_all(&scanner).unwrap();
+
+        // b and d were deleted; c is on a drive that isn't mounted ("usb2" only looks like "usb").
+        scanner.set("/m", &[("a.flac", 1)]);
+        scanner.doubtful.replace(vec![PathBuf::from("/m/usb")]);
+        let report = store.scan_all(&scanner).unwrap();
+
+        assert!(report.failed.is_empty());
+        assert_eq!((report.summary.removed, report.summary.kept), (2, 1));
+        assert_eq!(titles(&store), vec!["a.flac", "c.flac"]);
+    }
+
+    #[test]
+    fn a_kept_track_missed_by_an_upgrade_scan_is_read_when_it_returns() {
+        let store = store();
+        let scanner = FakeScanner::with("/m", &[("a.flac", 1), ("usb/c.flac", 1)]);
+        store.add_folder("/m", &scanner).unwrap();
+        assert!(version(&store) < SCAN_VERSION);
+
+        scanner.set("/m", &[("a.flac", 1)]);
+        scanner.doubtful.replace(vec![PathBuf::from("/m/usb")]);
+        store.scan_all(&scanner).unwrap();
+        assert_eq!(version(&store), SCAN_VERSION);
+        scanner.take_reads();
+
+        scanner.set("/m", &[("a.flac", 1), ("usb/c.flac", 1)]);
+        scanner.doubtful.take();
+        store.scan_all(&scanner).unwrap();
+        assert_eq!(scanner.take_reads(), vec!["local:/m/usb/c.flac".to_string()]);
+    }
+
+    #[test]
     fn one_failed_folder_does_not_stop_the_others_or_mark_the_version() {
         let store = store();
         let scanner = FakeScanner::with("/m", &[("a.flac", 1)]);
@@ -693,10 +822,11 @@ mod tests {
     fn a_scanner_failure_on_one_file_fails_the_folder() {
         struct Broken;
         impl FolderScanner for Broken {
-            fn walk(&self, _: &str) -> Result<Vec<Found>, String> {
-                Ok(vec![Found { id: "local:/m/a".into(), mtime: 1, path: PathBuf::from("/m/a") }])
+            fn walk(&self, _: &str) -> Result<Walked, String> {
+                let files = vec![Found { id: "local:/m/a".into(), mtime: 1, path: PathBuf::from("/m/a") }];
+                Ok(Walked { files, ..Default::default() })
             }
-            fn read(&self, _: &str, _: &Found) -> Result<ScannedTrack, String> {
+            fn read(&self, _: &str, _: &Found) -> Result<Option<ScannedTrack>, String> {
                 Err("unreadable".into())
             }
         }

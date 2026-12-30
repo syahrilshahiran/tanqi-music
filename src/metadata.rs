@@ -175,7 +175,10 @@ impl<H: Http> Metadata<H> {
 
     /// The bytes behind an artwork URL.
     pub async fn download(&self, url: &str) -> Result<Vec<u8>, String> {
-        let resp = self.http.get(url, &[]).await.map_err(|e| format!("couldn't reach the artwork CDN: {e}"))?;
+        let resp = self.http.get(url, &[]).await.map_err(|e| {
+            log::warn!("artwork download failed: {e}");
+            "its server can't be reached, check your connection".to_string()
+        })?;
         if !resp.is_success() {
             return Err(format!("the artwork CDN returned {}", resp.status));
         }
@@ -410,7 +413,7 @@ mod tests {
         assert_eq!(m.download("https://cdn.example/a.jpg").await.unwrap_err(), "the artwork CDN returned 403 Forbidden");
 
         let m = metadata(FakeHttp::default().unreachable("cdn.example", "timed out"));
-        assert_eq!(m.download("https://cdn.example/a.jpg").await.unwrap_err(), "couldn't reach the artwork CDN: timed out");
+        assert_eq!(m.download("https://cdn.example/a.jpg").await.unwrap_err(), "its server can't be reached, check your connection");
     }
 
     #[tokio::test]
@@ -490,6 +493,6 @@ mod tests {
 
         // Pruning drops what has expired.
         db.with(|c| c.execute("UPDATE api_cache SET expires_at = 0", [])).unwrap();
-        assert_eq!(db.with(|c| crate::db::cache_prune(c)).unwrap(), 1);
+        assert_eq!(db.with(crate::db::cache_prune).unwrap(), 1);
     }
 }

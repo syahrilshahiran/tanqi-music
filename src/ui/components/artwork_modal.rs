@@ -1,6 +1,6 @@
 use crate::ui::{
     api,
-    components::{dropdown::Dropdown, icons::{CloseIcon, DownloadIcon}},
+    components::{dropdown::Dropdown, icons::{CheckIcon, CloseIcon, DownloadIcon}, modal::Modal},
 };
 use app_lib::models::ArtworkOption;
 use dioxus::prelude::*;
@@ -19,7 +19,8 @@ pub fn ArtworkModal(
     let mut selected = use_signal(|| None::<ArtworkOption>);
     let mut downloading = use_signal(|| false);
     let mut download_error = use_signal(|| None::<String>);
-    let mut saved = use_signal(|| false);
+    // Where the picture went, once it has been saved.
+    let mut saved = use_signal(|| None::<String>);
 
     let probe_url = image_url.clone();
     use_future(move || {
@@ -46,20 +47,18 @@ pub fn ArtworkModal(
         move |_| {
             downloading.set(true);
             download_error.set(None);
-            saved.set(false);
+            saved.set(None);
             let size = selected().map(|s| s.size);
+            // Not allowed in a file name on one system or another.
+            let name = title.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
             let suggested_name = match size {
-                Some(size) => format!("{title} - {size}x{size}.jpg"),
-                None => format!("{title}.jpg"),
+                Some(size) => format!("{name} - {size}x{size}.jpg"),
+                None => format!("{name}.jpg"),
             };
             let url = preview_url.clone();
             spawn(async move {
                 match api::download_itunes_artwork(url, suggested_name).await {
-                    Ok(did_save) => {
-                        if did_save {
-                            saved.set(true);
-                        }
-                    }
+                    Ok(place) => saved.set(place),
                     Err(e) => download_error.set(Some(e)),
                 }
                 downloading.set(false);
@@ -68,85 +67,73 @@ pub fn ArtworkModal(
     };
 
     rsx! {
-        // Focused on mount so Escape reaches `onkeydown` here; stopping the
-        // event keeps it from also closing a modal this one was opened from.
-        div {
-            class: "modal-scrim artwork-modal",
-            tabindex: "0",
-            onmounted: move |e| async move {
-                let _ = e.set_focus(true).await;
-            },
-            onkeydown: move |e| {
-                if e.key() == Key::Escape {
-                    e.stop_propagation();
-                    on_close.call(());
+        Modal {
+            class: "artwork-modal",
+            panel_class: "artwork-modal__panel",
+            on_close,
+            // Download and Close ride on the picture's corner, so they are never pushed
+            // off the screen (or under the player bar) however many sizes there are.
+            div { class: "artwork-modal__stage",
+                img {
+                    src: "{preview_url}",
+                    alt: "{title}",
+                    class: "artwork-modal__img",
                 }
-            },
-            onclick: move |e| {
-                e.stop_propagation();
-                on_close.call(());
-            },
-            div {
-                class: "artwork-modal__panel",
-                onclick: move |e| e.stop_propagation(),
-                // Download and Close ride on the picture's corner, so they are never pushed
-                // off the screen (or under the player bar) however many sizes there are.
-                div { class: "artwork-modal__stage",
-                    img {
-                        src: "{preview_url}",
-                        alt: "{title}",
-                        class: "artwork-modal__img",
-                    }
-                    // Size picker on the picture's corner: no row of buttons to scroll.
-                    div { class: "artwork-modal__size-pick",
-                        if loading() {
-                            span { class: "artwork-modal__note", "Checking sizes…" }
-                        } else if options().is_empty() {
-                            span { class: "artwork-modal__note", "Default size only" }
-                        } else {
-                            Dropdown {
-                                value: selected().map(|o| o.size.to_string()).unwrap_or_default(),
-                                options: options().iter().map(|o| (o.size.to_string(), format!("{}×{}", o.size, o.size))).collect::<Vec<_>>(),
-                                on_change: move |v: String| {
-                                    if let Some(o) = options().into_iter().find(|o| o.size.to_string() == v) {
-                                        selected.set(Some(o));
-                                    }
-                                },
-                            }
-                        }
-                    }
-                    div { class: "artwork-modal__tools",
-                        button {
-                            onclick: handle_download,
-                            disabled: downloading() || loading(),
-                            class: "artwork-modal__tool",
-                            title: if downloading() { "Downloading…" } else { "Download this size" },
-                            "aria-label": "Download",
-                            if downloading() {
-                                span { class: "dots", "aria-hidden": "true",
-                                    span {}
-                                    span {}
-                                    span {}
+                // Size picker on the picture's corner: no row of buttons to scroll.
+                div { class: "artwork-modal__size-pick",
+                    if loading() {
+                        span { class: "artwork-modal__note", "Checking sizes…" }
+                    } else if options().is_empty() {
+                        span { class: "artwork-modal__note", "Default size only" }
+                    } else {
+                        Dropdown {
+                            value: selected().map(|o| o.size.to_string()).unwrap_or_default(),
+                            options: options().iter().map(|o| (o.size.to_string(), format!("{}×{}", o.size, o.size))).collect::<Vec<_>>(),
+                            on_change: move |v: String| {
+                                if let Some(o) = options().into_iter().find(|o| o.size.to_string() == v) {
+                                    selected.set(Some(o));
+                                    saved.set(None);
                                 }
-                            } else {
-                                DownloadIcon { size: 18 }
-                            }
-                        }
-                        button {
-                            onclick: move |_| on_close.call(()),
-                            class: "artwork-modal__tool",
-                            title: "Close",
-                            "aria-label": "Close",
-                            CloseIcon { size: 18 }
+                            },
                         }
                     }
                 }
-
-                if saved() {
-                    span { class: "artwork-modal__saved", "Saved." }
+                div { class: "artwork-modal__tools",
+                    button {
+                        onclick: handle_download,
+                        disabled: downloading() || loading(),
+                        class: "artwork-modal__tool",
+                        title: if downloading() { "Downloading…" } else if saved().is_some() { "Saved - click to save it again" } else { "Download this size" },
+                        "aria-label": "Download",
+                        if downloading() {
+                            span { class: "dots", "aria-hidden": "true",
+                                span {}
+                                span {}
+                                span {}
+                            }
+                        } else if saved().is_some() {
+                            CheckIcon { size: 18 }
+                        } else {
+                            DownloadIcon { size: 18 }
+                        }
+                    }
+                    button {
+                        onclick: move |_| on_close.call(()),
+                        class: "artwork-modal__tool",
+                        title: "Close",
+                        "aria-label": "Close",
+                        CloseIcon { size: 18 }
+                    }
                 }
-                if let Some(e) = download_error() {
-                    span { class: "artwork-modal__error", "{e}" }
+                // On the picture, where the button that was just pressed is.
+                div { class: "artwork-modal__status", role: "status",
+                    if downloading() {
+                        span { "Downloading…" }
+                    } else if let Some(e) = download_error() {
+                        span { class: "artwork-modal__error", "Couldn't save the picture: {e}" }
+                    } else if let Some(place) = saved() {
+                        span { class: "artwork-modal__saved", "Saved to {place}" }
+                    }
                 }
             }
         }

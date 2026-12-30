@@ -44,8 +44,6 @@ const AUDIO_ANALYSIS_SELECT: &str = "
     FROM audio_analysis aa
     LEFT JOIN tracks s ON s.id = aa.track_id";
 
-/// Every saved artist picture, as (artist key, `local:` reference).
-
 pub fn get_audio_analysis(conn: &Connection, track_id: &str) -> rusqlite::Result<Option<AudioAnalysis>> {
     conn.query_row(
         &format!("{AUDIO_ANALYSIS_SELECT} WHERE aa.track_id = ?1"),

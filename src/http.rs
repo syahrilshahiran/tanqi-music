@@ -14,7 +14,7 @@ const USER_AGENT: &str = "Tanqi/0.1 (Dioxus desktop app)";
 /// one fails (and can be retried) instead of leaving the UI waiting.
 const GET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-static HTTP_CLIENT: once_cell::sync::Lazy<reqwest::Client> = once_cell::sync::Lazy::new(|| {
+static HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         // A server that doesn't answer at all should fail quickly. There is

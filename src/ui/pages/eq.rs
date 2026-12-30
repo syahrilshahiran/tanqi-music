@@ -1,13 +1,13 @@
 use crate::ui::{
     api,
     components::{
+        analysis_start::{use_analysis_updates, Analysis, AnalysisEmpty, AnalysisProgress},
         analyzed_audio_card::AnalyzedAudioCard,
         dropdown::Dropdown,
         filter_pill::FilterPill,
         audio_analysis_modal::{track_from_audio_analysis, AudioAnalysisModal},
     },
     player::use_player,
-    Route,
 };
 use crate::ui::components::icons::BackIcon;
 use app_lib::audio::{tone, Tone};
@@ -76,14 +76,22 @@ pub fn Eq() -> Element {
     let mut loading = use_signal(|| true);
     let mut error = use_signal(|| None::<String>);
 
-    use_future(move || async move {
-        error.set(None);
-        match api::list_analyzed_audio().await {
-            Ok(list) => analyzed.set(list),
-            Err(e) => error.set(Some(e)),
-        }
-        loading.set(false);
-    });
+    let load = move || {
+        spawn(async move {
+            match api::list_analyzed_audio().await {
+                Ok(list) => {
+                    error.set(None);
+                    // Same list, same page: writing it again would only redraw.
+                    if *analyzed.peek() != list {
+                        analyzed.set(list);
+                    }
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            loading.set(false);
+        });
+    };
+    use_analysis_updates(Analysis::Audio, move || analyzed.read().is_empty(), load);
 
     // Tone counts depend only on the analyses; the filtered, sorted list and its Play queue only on the
     // analyses, the search, the tone filters and the sort - not on paging or the open modal.
@@ -155,18 +163,9 @@ pub fn Eq() -> Element {
             if loading() {
                 p { class: "text-muted-sm", "Loading…" }
             } else if total == 0 {
-                div { class: "eq-page__none",
-                    h2 { class: "eq-page__none-title", "Nothing analyzed yet" }
-                    p { class: "eq-page__none-text",
-                        "Open a track's info panel, open Audio analysis and run it to get a suggested EQ - it'll show up here afterward."
-                    }
-                    Link {
-                        to: Route::Library {},
-                        class: "btn-solid",
-                        "Go to Library"
-                    }
-                }
+                AnalysisEmpty { kind: Analysis::Audio }
             } else {
+                AnalysisProgress { kind: Analysis::Audio, on_refresh: move |_| load() }
                 div { class: "eq-page__filters",
                     input {
                         value: "{search}",

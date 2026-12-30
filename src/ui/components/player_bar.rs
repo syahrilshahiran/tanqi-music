@@ -1,8 +1,10 @@
 use crate::ui::{
+    compact::{use_compact, CompactWidget},
     components::{
         device::{rim_ticks, VolumeKnob},
+        dismiss::use_dismiss,
         eq_controls::EqControls,
-        eq_toggle::{EqToggle, HeadphoneToggle},
+        eq_toggle::{use_analyze_prompt, AnalyzeTrackConfirm, EqToggle, HeadphoneToggle},
         icons::{HeartIcon, InfoIcon, MuteIcon, PauseIcon, PlayIcon, SkipBackIcon, SkipNextIcon, SlidersIcon, StopIcon, VolumeIcon},
         play_mode_controls::PlayModeControls,
         lyrics_panel::{DisplayLyric, LyricsPanel},
@@ -13,21 +15,25 @@ use crate::ui::{
     },
     favorites::use_favorites,
     player::use_player,
+    util::with_key,
     targets::use_open_target,
 };
 use dioxus::prelude::*;
 
 /// The bottom transport: the mini player's device laid flat - a disc with the
-/// cover as its hub, the display, the keys, the tape strip, tags and the fader.
+/// cover as its hub, the display, the keys, the tape strip, tags and the volume knob.
 #[component]
 pub fn PlayerBar() -> Element {
     let player = use_player();
     let mut show_eq_panel = use_signal(|| false);
+    let eq_id = use_dismiss(show_eq_panel);
     let mut show_info = use_signal(|| false);
+    let mut asking = use_analyze_prompt();
     // Phone only: the bar is a one-line mini player until expanded to the
     // full-screen Now Playing sheet (CSS ignores this at >= 960px).
     let mut expanded = use_signal(|| false);
     let open_target = use_open_target();
+    let compact = use_compact();
     let features = crate::ui::settings::use_features();
     let favorites = use_favorites();
 
@@ -69,7 +75,18 @@ pub fn PlayerBar() -> Element {
                 (false, false) => "player-bar",
             },
             div { class: "player-bar__row",
-                div { class: "player-bar__disc",
+                // The picture switches between the player and its small version: on a phone the bar and Now Playing, on the
+                // desktop the bar and the mini player's window.
+                div {
+                    class: "player-bar__disc",
+                    title: if cfg!(target_os = "android") { "" } else { "Open the mini player" },
+                    onclick: move |_| {
+                        if cfg!(target_os = "android") {
+                            expanded.set(!expanded());
+                        } else {
+                            compact.enter(CompactWidget::Music);
+                        }
+                    },
                     svg { class: "player-bar__etch", view_box: "0 0 100 100", "aria-hidden": "true",
                         g { stroke: "#d6d6d9", stroke_width: ".5", opacity: ".6",
                             for (i, (x1, y1, x2, y2)) in ticks.iter().enumerate() {
@@ -120,7 +137,7 @@ pub fn PlayerBar() -> Element {
                     button {
                         onclick: move |_| player.play_previous(),
                         disabled: !has_previous,
-                        title: "Previous",
+                        title: with_key("Previous", "Ctrl+←"),
                         "aria-label": "Previous",
                         class: "dev-key",
                         SkipBackIcon { size: 18 }
@@ -128,7 +145,7 @@ pub fn PlayerBar() -> Element {
                     button {
                         onclick: move |_| player.toggle_play_pause(),
                         disabled: loading,
-                        title: if is_playing { "Pause" } else { "Play" },
+                        title: with_key(if is_playing { "Pause" } else { "Play" }, "Space"),
                         "aria-label": if is_playing { "Pause" } else { "Play" },
                         class: "dev-key dev-key--play",
                         if loading {
@@ -149,7 +166,7 @@ pub fn PlayerBar() -> Element {
                     button {
                         onclick: move |_| player.play_next(),
                         disabled: !has_next,
-                        title: "Next",
+                        title: with_key("Next", "Ctrl+→"),
                         "aria-label": "Next",
                         class: "dev-key",
                         SkipNextIcon { size: 18 }
@@ -166,58 +183,69 @@ pub fn PlayerBar() -> Element {
                 }
 
                 div { class: "player-bar__tags",
-                    PlayModeControls {}
-                    button {
-                        onclick: {
-                            let id = track.id.clone();
-                            move |_| favorites.toggle(id.clone())
-                        },
-                        title: if is_fav { "Remove from favorites" } else { "Add to favorites" },
-                        "aria-label": "Favorite",
-                        "aria-pressed": "{is_fav}",
-                        class: "dev-tag",
-                        HeartIcon { size: 14, filled: is_fav }
-                    }
-                    QueuePanel {}
-                    LyricsPanel {}
-                    button {
-                        onclick: move |_| show_info.set(true),
-                        title: "Track info",
-                        "aria-label": "Track info",
-                        class: "dev-tag",
-                        InfoIcon { size: 14 }
-                    }
-                    button {
-                        onclick: move |_| player.toggle_mute(),
-                        title: if muted { "Muted - click to unmute".to_string() } else { format!("Volume {}% - click to mute", (volume * 100.0).round() as i32) },
-                        "aria-label": if muted { "Unmute" } else { "Mute" },
-                        "aria-pressed": "{muted}",
-                        class: "dev-tag",
-                        span { class: "tag-icon",
-                            if muted {
-                                MuteIcon { size: 18 }
-                            } else {
-                                VolumeIcon { size: 18 }
-                            }
-                        }
-                    }
-                    EqToggle {}
-                    if features.audio {
-                        HeadphoneToggle {}
-                    }
-                    div { class: "player-bar__eq",
+                    // Three groups, each two keys high on the desktop bar and a row of its own on the phone.
+                    div { class: "player-bar__group", role: "group", "aria-label": "Play order", PlayModeControls {} }
+                    div { class: "player-bar__group", role: "group", "aria-label": "Track and queue",
                         button {
-                            onclick: move |_| show_eq_panel.set(!show_eq_panel()),
-                            title: "Adjust EQ",
-                            "aria-label": "Adjust EQ",
-                            "aria-expanded": "{show_eq_panel()}",
+                            onclick: {
+                                let id = track.id.clone();
+                                move |_| favorites.toggle(id.clone())
+                            },
+                            title: if is_fav { "Remove from favorites" } else { "Add to favorites" },
+                            "aria-label": "Favorite",
+                            "aria-pressed": "{is_fav}",
                             class: "dev-tag",
-                            SlidersIcon { size: 14 }
+                            HeartIcon { size: 14, filled: is_fav }
+                            span { class: "tag-label", "Fav" }
                         }
-                        if show_eq_panel() {
-                            div { class: "player-bar__eq-panel",
-                                EqControls { on_close: move |_| show_eq_panel.set(false) }
+                        button {
+                            onclick: move |_| show_info.set(true),
+                            title: "Track info",
+                            "aria-label": "Track info",
+                            class: "dev-tag",
+                            InfoIcon { size: 14 }
+                            span { class: "tag-label", "Info" }
+                        }
+                        LyricsPanel {}
+                        QueuePanel {}
+                    }
+                    div { class: "player-bar__group", role: "group", "aria-label": "Sound",
+                        EqToggle { on_ask: move |t| asking.set(Some(t)), on_add_headphone: move |_| show_eq_panel.set(true) }
+                        div { id: "{eq_id}", class: "player-bar__eq",
+                            button {
+                                onclick: move |_| show_eq_panel.set(!show_eq_panel()),
+                                title: "Adjust EQ",
+                                "aria-label": "Adjust EQ",
+                                "aria-expanded": "{show_eq_panel()}",
+                                class: "dev-tag",
+                                SlidersIcon { size: 14 }
+                                span { class: "tag-label", "Adjust" }
                             }
+                            if show_eq_panel() {
+                                div { class: "drawer-scrim", onclick: move |_| show_eq_panel.set(false) }
+                                div { class: "player-bar__eq-panel",
+                                    EqControls { on_close: move |_| show_eq_panel.set(false) }
+                                }
+                            }
+                        }
+                        if features.audio {
+                            HeadphoneToggle { on_add: move |_| show_eq_panel.set(true) }
+                        }
+                        // Last, so it sits next to the volume knob.
+                        button {
+                            onclick: move |_| player.toggle_mute(),
+                            title: if muted { "Muted - click to unmute".to_string() } else { format!("Volume {}% - click to mute", (volume * 100.0).round() as i32) },
+                            "aria-label": if muted { "Unmute" } else { "Mute" },
+                            "aria-pressed": "{muted}",
+                            class: "dev-tag",
+                            span { class: "tag-icon",
+                                if muted {
+                                    MuteIcon { size: 18 }
+                                } else {
+                                    VolumeIcon { size: 18 }
+                                }
+                            }
+                            span { class: "tag-label", "Mute" }
                         }
                     }
                 }
@@ -242,6 +270,7 @@ pub fn PlayerBar() -> Element {
                 }
             }
         }
+        AnalyzeTrackConfirm { asking }
         if show_info() {
             SongInfoModal { track: track.clone(), on_close: move |_| show_info.set(false) }
         }

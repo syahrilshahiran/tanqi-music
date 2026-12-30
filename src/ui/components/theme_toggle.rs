@@ -17,14 +17,15 @@ pub fn ThemeToggle() -> Element {
     rsx! {
         button {
             class: "navbar__mini",
-            title: "Appearance: {theme()}. Switch to {next}",
-            "aria-label": "Switch appearance to {next}",
+            title: "Switch to the {next} look",
+            "aria-label": "Switch to the {next} look",
             onclick: move |_| {
                 theme.set(next.to_string());
                 document::eval(&format!("window.tqSetTheme('{next}')"));
             },
             ContrastIcon { size: 12 }
-            if theme() == "silver" { "Silver" } else { "Dark" }
+            // Like its neighbours, it names what a press gives you.
+            if next == "silver" { "Silver" } else { "Dark" }
         }
     }
 }

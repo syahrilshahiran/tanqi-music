@@ -3,7 +3,7 @@
 //! (the site embeds one in its page, which is read fresh). It is undocumented
 //! and may change, so every step fails soft: a miss is just "no picture".
 
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -16,7 +16,7 @@ const ARTISTS_ONLY_PARAM: &str = "EgWKAQIgAWoKEAMQBBAJEAoQBQ==";
 const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
-static CLIENT: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| {
+static CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent(BROWSER_USER_AGENT)
         .connect_timeout(std::time::Duration::from_secs(10))
@@ -25,12 +25,12 @@ static CLIENT: Lazy<Result<reqwest::Client, String>> = Lazy::new(|| {
         .map_err(|e| format!("failed to build http client: {e}"))
 });
 
-static API_KEY_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#""INNERTUBE_API_KEY":\s*"([a-zA-Z0-9_-]+)""#).unwrap());
-static VERSION_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#""INNERTUBE_CLIENT_VERSION":"([^"]+)""#).unwrap());
-static SIZE_SUFFIX_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"=w\d+-h\d+[^/?]*$").unwrap());
+static API_KEY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""INNERTUBE_API_KEY":\s*"([a-zA-Z0-9_-]+)""#).unwrap());
+static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""INNERTUBE_CLIENT_VERSION":"([^"]+)""#).unwrap());
+static SIZE_SUFFIX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"=w\d+-h\d+[^/?]*$").unwrap());
 
 /// The page's API key and client version, kept for the session once found.
-static CONFIG: Lazy<tokio::sync::Mutex<Option<(String, String)>>> = Lazy::new(|| tokio::sync::Mutex::new(None));
+static CONFIG: LazyLock<tokio::sync::Mutex<Option<(String, String)>>> = LazyLock::new(|| tokio::sync::Mutex::new(None));
 
 async fn client_config(client: &reqwest::Client) -> Result<(String, String), String> {
     let mut cached = CONFIG.lock().await;

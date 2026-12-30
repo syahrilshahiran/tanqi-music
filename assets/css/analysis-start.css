@@ -1,0 +1,11 @@
+/* The EQ and Lyrics pages before anything is analyzed, and the line above their lists while more is coming. */
+.analysis-empty { text-align: center; padding: 6rem 0; }
+.analysis-empty__title { font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; margin-bottom: .5rem; }
+.analysis-empty__text { color: var(--color-zinc-500); margin: 0 auto 1rem; max-width: 28rem; }
+:root.dark .analysis-empty__text { color: var(--color-zinc-400); }
+.analysis-empty__trouble { margin: 0 auto 1rem; max-width: 32rem; text-align: left; overflow-wrap: anywhere; }
+.analysis-empty__actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: center; }
+.analysis-empty__actions > button { min-height: 2.25rem; }
+.analysis-empty__actions .analysis-empty__current { display: block; max-width: min(24rem, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.analysis-empty__hint { margin-top: 1rem; font-size: .8125rem; }
+.analysis-progress { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; font-size: .8125rem; color: var(--color-zinc-400); }

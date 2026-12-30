@@ -17,6 +17,8 @@ mod tempo;
 mod tests;
 
 pub use loudness::{normalisation_gain_db, Loudness, TARGET_LUFS};
+mod web_page;
+pub use web_page::{is_web_page, path_is_web_page, WEB_PAGE_MESSAGE};
 pub use eq::{chart_data, verdict, ChartData, Tone, Verdict, combined_peak_db, preamp_for_bands, scale_suggestion, MAX_SUGGESTED_GAIN_DB};
 pub use tags::{read_local_track_tags, EmbeddedCover, LocalTrackTags};
 
@@ -135,7 +137,11 @@ pub fn analyze_file(path: &str) -> Result<BandLevels, String> {
 /// `analyze_file` with the length of the middle part tempo and key are read from, in seconds (for comparing
 /// lengths: memory grows with it).
 pub fn analyze_file_with_excerpt(path: &str, excerpt_seconds: f32) -> Result<BandLevels, String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("failed to read {path}: {e}"))?;
+    let unreadable = |e: std::io::Error| format!("failed to read {path}: {e}");
+    let mut file = std::fs::File::open(path).map_err(unreadable)?;
+    if web_page::file_is_web_page(&mut file).map_err(unreadable)? {
+        return Err(WEB_PAGE_MESSAGE.to_string());
+    }
     analyze_source(Box::new(file), excerpt_seconds)
 }
 

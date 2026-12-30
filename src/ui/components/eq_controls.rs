@@ -110,6 +110,26 @@ fn PreampSlider(value: f32, on_change: EventHandler<f32>) -> Element {
     }
 }
 
+static SHOW_IMPORT: GlobalSignal<bool> = Signal::global(|| false);
+static IMPORT_NAME: GlobalSignal<String> = Signal::global(String::new);
+static IMPORT_TEXT: GlobalSignal<String> = Signal::global(String::new);
+static EDITING: GlobalSignal<Option<i64>> = Signal::global(|| None);
+
+/// Call when opening the panel to add a headphone correction: its form is open and in view. What was already typed
+/// into it stays.
+pub fn show_headphone_form() {
+    if EDITING.peek().is_some() || !*SHOW_IMPORT.peek() {
+        *EDITING.write() = None;
+        IMPORT_NAME.write().clear();
+        IMPORT_TEXT.write().clear();
+        *SHOW_IMPORT.write() = true;
+    }
+    // Below the bands, so off the bottom of a small screen. No focus on a phone: that would raise the keyboard over it.
+    document::eval(
+        "setTimeout(() => { const f = document.querySelector('.eq__import'); if (!f) return; f.scrollIntoView({ block: 'center' }); if (matchMedia('(min-width: 960px)').matches) f.querySelector('input').focus({ preventScroll: true }); }, 60)",
+    );
+}
+
 #[component]
 pub fn EqControls(on_close: EventHandler<()>) -> Element {
     let player = use_player();
@@ -122,12 +142,13 @@ pub fn EqControls(on_close: EventHandler<()>) -> Element {
     let correction_enabled = (player.correction_enabled)();
     let headphones = (player.headphones)();
     let active = (player.active_headphone)();
-    let mut show_import = use_signal(|| false);
-    let mut import_name = use_signal(String::new);
-    let mut import_text = use_signal(String::new);
+    // Kept outside the panel: a press outside closes it, and that must not throw away a half-filled form.
+    let mut show_import = SHOW_IMPORT.resolve();
+    let mut import_name = IMPORT_NAME.resolve();
+    let mut import_text = IMPORT_TEXT.resolve();
     let mut import_error = use_signal(|| None::<String>);
     // The saved correction being edited, if the form is for editing rather than adding.
-    let mut editing = use_signal(|| None::<i64>);
+    let mut editing = EDITING.resolve();
     let analyzed = analysis.is_some();
 
     let handle_import = move |_| {

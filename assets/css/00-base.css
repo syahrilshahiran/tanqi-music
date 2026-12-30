@@ -89,7 +89,6 @@ button:disabled { opacity: .5; }
   --color-red-500: #c9506f;
   --color-red-600: #b4637a;
   --color-red-700: #b4637a;
-  --color-red-800: #8f4a60;
   --color-red-900: #4a2234;
   --color-red-950: #2d1522;
 
@@ -103,16 +102,9 @@ button:disabled { opacity: .5; }
   --color-green-500: #56949f;
   --color-green-700: #286983;
 
-  --color-emerald-50: #e8f2f3;
-  --color-emerald-100: #cfe4e7;
-  --color-emerald-300: #9ccfd8;
   --color-emerald-400: #7fbcc6;
   --color-emerald-500: #56949f;
   --color-emerald-600: #3f7f8c;
-  --color-emerald-700: #286983;
-  --color-emerald-800: #1f5268;
-  --color-emerald-900: #1d3a4a;
-  --color-emerald-950: #152a36;
 
 
 

@@ -8,6 +8,7 @@
 
 use crate::local_ref;
 use crate::models::Track;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 const UNKNOWN_ALBUM: &str = "Unknown Album";
@@ -101,6 +102,79 @@ impl Library {
     }
 }
 
+/// An order for the Library's lists. Each list offers the ones that make sense for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sort {
+    /// By artist, as `Library` already is: an artist's albums by year, an album's tracks in play order.
+    #[default]
+    Artist,
+    Title,
+    /// By release year, latest first; no year goes last.
+    Newest,
+    /// By when it joined the Library, latest first.
+    RecentlyAdded,
+    MostTracks,
+}
+
+impl Sort {
+    const ALL: [Sort; 5] = [Sort::Artist, Sort::Title, Sort::Newest, Sort::RecentlyAdded, Sort::MostTracks];
+
+    /// A stable name, for saving the choice.
+    pub fn id(self) -> &'static str {
+        match self {
+            Sort::Artist => "artist",
+            Sort::Title => "title",
+            Sort::Newest => "newest",
+            Sort::RecentlyAdded => "added",
+            Sort::MostTracks => "tracks",
+        }
+    }
+
+    /// Unknown names give the default order.
+    pub fn from_id(id: &str) -> Sort {
+        Sort::ALL.into_iter().find(|s| s.id() == id).unwrap_or_default()
+    }
+}
+
+/// The minute a Track joined the Library. A Scan stamps its files one by one, in whatever order the disk
+/// lists them; to the minute, one Scan's Tracks tie and so keep their album order.
+fn added_minute(t: &Track) -> &str {
+    t.added_at.get(.."2026-01-01T00:00".len()).unwrap_or(&t.added_at)
+}
+
+fn last_added<'a>(tracks: impl Iterator<Item = &'a Track>) -> String {
+    tracks.map(added_minute).max().unwrap_or_default().to_string()
+}
+
+// These sort lists that come in the `Library`'s own order. The sorts are stable, so ties keep it.
+
+pub fn sort_artists(artists: &mut [Artist], by: Sort) {
+    match by {
+        Sort::MostTracks => artists.sort_by_key(|a| Reverse(a.track_count())),
+        Sort::RecentlyAdded => artists.sort_by_cached_key(|a| Reverse(last_added(a.albums.iter().flat_map(|al| &al.tracks)))),
+        _ => {}
+    }
+}
+
+pub fn sort_albums(albums: &mut [Album], by: Sort) {
+    match by {
+        Sort::Title => albums.sort_by_cached_key(|a| sort_key(&a.title)),
+        Sort::Newest => albums.sort_by_key(|a| Reverse(a.year)),
+        Sort::RecentlyAdded => albums.sort_by_cached_key(|a| Reverse(last_added(a.tracks.iter()))),
+        Sort::MostTracks => albums.sort_by_key(|a| Reverse(a.tracks.len())),
+        Sort::Artist => {}
+    }
+}
+
+pub fn sort_tracks(tracks: &mut [Track], by: Sort) {
+    match by {
+        Sort::Title => tracks.sort_by_cached_key(|t| sort_key(&t.title)),
+        Sort::Newest => tracks.sort_by_key(|t| Reverse(t.year)),
+        Sort::RecentlyAdded => tracks.sort_by(|a, b| added_minute(b).cmp(added_minute(a))),
+        _ => {}
+    }
+}
+
 /// Lowercased, with a leading "the " dropped, so "The Beatles" sorts under B.
 fn sort_key(name: &str) -> String {
     let lower = name.trim().to_lowercase();
@@ -190,7 +264,7 @@ fn track_artist_keys(t: &Track) -> Vec<String> {
 /// folder is one album (a compilation). Different folders are the same album
 /// only if they share an artist (the same record ripped twice); otherwise
 /// they're unrelated albums that happen to share a title ("Greatest Hits").
-fn split_title_group<'a>(tracks: Vec<&'a Track>) -> Vec<Vec<&'a Track>> {
+fn split_title_group(tracks: Vec<&Track>) -> Vec<Vec<&Track>> {
     let mut folders: Vec<(String, Vec<&Track>)> = vec![];
     for t in tracks {
         let folder = album_folder(&t.id);
@@ -360,6 +434,46 @@ mod tests {
 
     fn artist<'a>(lib: &'a Library, name: &str) -> &'a Artist {
         lib.artists.iter().find(|a| a.name == name).unwrap_or_else(|| panic!("no artist {name}"))
+    }
+
+    #[test]
+    fn lists_sort_by_title_year_date_added_and_size() {
+        let t = |path: &str, title: &str, artist: &str, album: &str, year, added: &str| Track {
+            year,
+            added_at: added.to_string(),
+            ..track(path, title, artist, Some(album))
+        };
+        let lib = build_library(&[
+            t("/m/a/1.mp3", "The Zebra", "Abba", "Beta", Some(1990), "2026-01-03T10:00:00.1+00:00"),
+            t("/m/b/1.mp3", "apple", "Beck", "The Alpha", None, "2026-01-01T10:00:00.1+00:00"),
+            t("/m/c/1.mp3", "Mango", "Cure", "Gamma", Some(2020), "2026-01-02T10:00:00.1+00:00"),
+            t("/m/c/2.mp3", "Nut", "Cure", "Gamma", Some(2020), "2026-01-02T10:00:00.9+00:00"),
+        ]);
+        let albums = |by| {
+            let mut v = lib.albums.clone();
+            sort_albums(&mut v, by);
+            v.into_iter().map(|a| a.title).collect::<Vec<_>>()
+        };
+        assert_eq!(albums(Sort::Artist), ["Beta", "The Alpha", "Gamma"]);
+        assert_eq!(albums(Sort::Title), ["The Alpha", "Beta", "Gamma"], "a leading The doesn't count");
+        assert_eq!(albums(Sort::Newest), ["Gamma", "Beta", "The Alpha"], "no year goes last");
+        assert_eq!(albums(Sort::RecentlyAdded), ["Beta", "Gamma", "The Alpha"]);
+
+        let artists = |by| {
+            let mut v = lib.artists.clone();
+            sort_artists(&mut v, by);
+            v.into_iter().map(|a| a.name).collect::<Vec<_>>()
+        };
+        assert_eq!(artists(Sort::MostTracks), ["Cure", "Abba", "Beck"], "ties stay in name order");
+        assert_eq!(artists(Sort::RecentlyAdded), ["Abba", "Cure", "Beck"]);
+
+        let tracks = |by| {
+            let mut v = lib.all_tracks();
+            sort_tracks(&mut v, by);
+            v.into_iter().map(|t| t.title).collect::<Vec<_>>()
+        };
+        assert_eq!(tracks(Sort::Title), ["apple", "Mango", "Nut", "The Zebra"]);
+        assert_eq!(tracks(Sort::RecentlyAdded), ["The Zebra", "Mango", "Nut", "apple"], "one scan keeps album order");
     }
 
     #[test]

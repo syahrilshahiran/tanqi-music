@@ -31,9 +31,6 @@
   --color-red-300: #a33a56;
   --color-red-900: #e6c3cd;
   --color-red-950: #f6e3e8;
-  --color-emerald-300: #2f6f7c;
-  --color-emerald-900: #c6dfe3;
-  --color-emerald-950: #e0eef0;
 }
 
 /* Flat silver, with a soft light wash at the very top that fades into it.
@@ -75,6 +72,8 @@
 :root.silver .queue-panel__title, :root.silver .add-to-playlist__item { color: #2a2a2e; }
 :root.silver .queue-panel__row:hover, :root.silver .add-to-playlist__item:hover { background: #dcdde1; color: #000; }
 :root.silver .queue-panel__btn:hover:not(:disabled) { color: #000; }
+:root.silver .queue-panel__row:hover .queue-panel__grip, :root.silver .queue-panel__grip:focus-visible { color: #000; }
+:root.silver.dark [data-reorder][data-dragging] > [data-lifted] { background: #f7f8f9; box-shadow: 0 6px 16px rgba(0,0,0,.3), 0 0 0 1px #aeb0b6; }
 
 /* Track rows: a clearly visible divider on the silver. */
 :root.silver .library__row { border-bottom: 1px solid #9ea0a8; }

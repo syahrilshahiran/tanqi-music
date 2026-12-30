@@ -88,13 +88,17 @@ pub fn remove_from_playlist(conn: &Connection, id: i64, position: i64) -> rusqli
     Ok(())
 }
 
-/// Swaps the entry at `position` with its neighbour (`delta` is -1 or 1).
-pub fn move_in_playlist(conn: &Connection, id: i64, position: i64, delta: i64) -> rusqlite::Result<()> {
-    let other = position + delta;
+/// Moves the entry at `from` to sit at `to`; the ones between shift by one to make room.
+pub fn move_in_playlist(conn: &Connection, id: i64, from: i64, to: i64) -> rusqlite::Result<()> {
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1", [id], |r| r.get(0))?;
+    if !(0..count).contains(&from) || !(0..count).contains(&to) {
+        return Ok(());
+    }
     conn.execute(
-        "UPDATE playlist_tracks SET position = CASE position WHEN ?2 THEN ?3 ELSE ?2 END
-         WHERE playlist_id = ?1 AND position IN (?2, ?3)",
-        rusqlite::params![id, position, other],
+        "UPDATE playlist_tracks
+         SET position = CASE WHEN position = ?2 THEN ?3 WHEN ?2 < ?3 THEN position - 1 ELSE position + 1 END
+         WHERE playlist_id = ?1 AND position BETWEEN MIN(?2, ?3) AND MAX(?2, ?3)",
+        rusqlite::params![id, from, to],
     )?;
     Ok(())
 }

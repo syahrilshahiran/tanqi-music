@@ -302,11 +302,96 @@ pub enum Tone {
 pub struct Verdict {
     /// A few words, for a list row ("Leans bass-heavy", "Balanced like most music").
     pub short: String,
-    /// A sentence for the analysis window.
-    pub long: String,
     pub balanced: bool,
     /// How it leans, `None` when balanced.
     pub tone: Option<Tone>,
+}
+
+/// The broad regions `verdict` reads, and the words for them.
+const REGIONS: [&str; 3] = ["bass", "mids", "highs"];
+
+/// Which of `REGIONS` a band centre falls in, split where `verdict` splits them.
+fn region_of(hz: f32) -> usize {
+    if hz < FINE_BAND_CENTERS_HZ[11] {
+        0
+    } else if hz < FINE_BAND_CENTERS_HZ[20] {
+        1
+    } else {
+        2
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn join_words(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+impl Tone {
+    /// The region it is about, and whether there is more of it than usual.
+    fn lean(self) -> (usize, bool) {
+        match self {
+            Tone::Bassy => (0, true),
+            Tone::Light => (0, false),
+            Tone::MidForward => (1, true),
+            Tone::Scooped => (1, false),
+            Tone::Bright => (2, true),
+            Tone::Dark => (2, false),
+        }
+    }
+}
+
+impl Verdict {
+    /// How the track sounds, with nothing about the EQ.
+    pub fn reading(&self) -> String {
+        if self.balanced {
+            format!("{}.", self.short)
+        } else {
+            format!("{} compared with most music.", self.short)
+        }
+    }
+
+    /// The reading, then what the suggested `bands` do about it. The two are worked out separately (the
+    /// reading is a region's average, a band is one stretch of it that strays), so they need not agree: a
+    /// track light on bass may only have its mids cut. This says what the bands do, not what the reading
+    /// would lead you to expect.
+    pub fn sentence(&self, bands: &[EqBand]) -> String {
+        let reading = self.reading();
+        if bands.is_empty() {
+            return format!("{reading} There is nothing the suggested EQ would change.");
+        }
+        let lean = self.tone.map(Tone::lean);
+        // (what is done, to which regions), in order from the bass up.
+        let mut actions: Vec<(&str, Vec<String>)> = vec![];
+        for (region, name) in REGIONS.iter().enumerate() {
+            let gains: Vec<f32> = bands.iter().filter(|b| region_of(b.hz) == region).map(|b| b.suggested_gain_db).collect();
+            if gains.is_empty() {
+                continue;
+            }
+            let (cuts, lifts) = (gains.iter().any(|g| *g < 0.0), gains.iter().any(|g| *g > 0.0));
+            let (verb, what) = match (cuts, lifts) {
+                (true, true) => ("evens out", format!("the {name}")),
+                // Against the lean: one spot in the region, not the region.
+                (true, false) if lean == Some((region, false)) => ("cuts", format!("a peak in the {name}")),
+                (false, true) if lean == Some((region, true)) => ("lifts", format!("a dip in the {name}")),
+                (true, false) => ("cuts", format!("the {name}")),
+                _ => ("lifts", format!("the {name}")),
+            };
+            match actions.iter_mut().find(|(v, _)| *v == verb) {
+                Some((_, regions)) => regions.push(what),
+                None => actions.push((verb, vec![what])),
+            }
+        }
+        let does = join_words(&actions.iter().map(|(verb, what)| format!("{verb} {}", join_words(what))).collect::<Vec<_>>());
+        let untouched = lean.filter(|(region, _)| !bands.iter().any(|b| region_of(b.hz) == *region));
+        match untouched {
+            Some((region, _)) => format!("{reading} The suggested EQ {does}, but leaves the {} alone.", REGIONS[region]),
+            None => format!("{reading} The suggested EQ {does}."),
+        }
+    }
 }
 
 /// Mean deviation, in spreads, of the measured bands in `range` (None if fewer than three were measured).
@@ -336,7 +421,6 @@ pub fn verdict(measured_db: &[Option<f32>]) -> Option<Verdict> {
     if z.abs() < 1.0 {
         return Some(Verdict {
             short: "Balanced like most music".into(),
-            long: "Balanced like most music - there is little or nothing for the suggested EQ to ease.".into(),
             balanced: true,
             tone: None,
         });
@@ -366,7 +450,6 @@ pub fn verdict(measured_db: &[Option<f32>]) -> Option<Verdict> {
     };
     Some(Verdict {
         short: short.into(),
-        long: format!("{short} compared with most music - the suggested EQ eases it."),
         balanced: false,
         tone: Some(tone),
     })
@@ -467,6 +550,66 @@ mod tests {
             *slot = slot.map(|v| v + 12.0);
         }
         assert_eq!(verdict(&mid).unwrap().tone, Some(Tone::MidForward));
+    }
+
+    fn sentence(m: &[Option<f32>]) -> String {
+        verdict(m).unwrap().sentence(&suggest(m))
+    }
+
+    /// The reference with the bands in `range` moved by `db`.
+    fn shifted(range: std::ops::RangeInclusive<usize>, db: f32) -> Vec<Option<f32>> {
+        let mut m = on_reference(-30.0);
+        for slot in &mut m[range] {
+            *slot = slot.map(|v| v + db);
+        }
+        m
+    }
+
+    #[test]
+    fn the_sentence_says_what_the_suggested_bands_do() {
+        assert_eq!(
+            sentence(&on_reference(-30.0)),
+            "Balanced like most music. There is nothing the suggested EQ would change."
+        );
+        assert_eq!(
+            sentence(&shifted(7..=7, 20.0)),
+            "Balanced like most music. The suggested EQ cuts the bass.",
+            "one stray band does not make a track bass-heavy, but it is still cut"
+        );
+        let dull = sentence(&shifted(20..=28, -14.0));
+        assert!(dull.contains("dark") && dull.contains("lifts the highs"), "{dull}");
+    }
+
+    #[test]
+    fn the_sentence_does_not_claim_a_fix_the_bands_do_not_make() {
+        let v = |tone, short: &str| Verdict { short: short.into(), balanced: false, tone: Some(tone) };
+        // The case that prompted this: light on bass, but only the mids are touched.
+        assert_eq!(
+            v(Tone::Light, "A little light on bass").sentence(&[band(500.0, -4.0, 1.0), band(1250.0, -1.0, 1.0)]),
+            "A little light on bass compared with most music. The suggested EQ cuts the mids, but leaves the bass alone."
+        );
+        assert_eq!(
+            v(Tone::Dark, "Leans dark").sentence(&[]),
+            "Leans dark compared with most music. There is nothing the suggested EQ would change."
+        );
+        assert_eq!(
+            v(Tone::Light, "Very light on bass").sentence(&[band(200.0, -3.0, 1.0), band(5000.0, 2.0, 1.0)]),
+            "Very light on bass compared with most music. The suggested EQ cuts a peak in the bass and lifts the highs."
+        );
+        assert_eq!(
+            v(Tone::Bassy, "Leans bass-heavy").sentence(&[
+                band(80.0, -3.0, 1.0),
+                band(500.0, 2.0, 1.0),
+                band(1000.0, -2.0, 1.0),
+                band(4000.0, -2.0, 1.0)
+            ]),
+            "Leans bass-heavy compared with most music. The suggested EQ cuts the bass and the highs and evens out the mids."
+        );
+    }
+
+    #[test]
+    fn bands_are_named_by_the_regions_the_verdict_reads() {
+        assert_eq!([250.0, 315.0, 2000.0, 2500.0].map(region_of), [0, 1, 1, 2]);
     }
 
     #[test]

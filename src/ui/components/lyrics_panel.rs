@@ -144,8 +144,10 @@ pub fn LyricsPanel() -> Element {
                 "aria-expanded": "{open()}",
                 class: "dev-tag",
                 LyricsIcon { size: 14 }
+                span { class: "tag-label", "Lyrics" }
             }
             if open() {
+                div { class: "drawer-scrim", onclick: move |_| open.set(false) }
                 div { class: "lyrics-panel",
                     div { class: "lyrics-panel__head",
                         span { class: "section-label", "Lyrics" }

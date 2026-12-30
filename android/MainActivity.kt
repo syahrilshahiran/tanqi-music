@@ -26,11 +26,15 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.MediaScannerConnection
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +44,7 @@ import android.webkit.WebView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.File
 
 typealias BuildConfig = com.tanqi.music.BuildConfig
 
@@ -64,19 +69,21 @@ class MainActivity : WryActivity() {
         super.onCreate(savedInstanceState)
         Native.pendingTarget = intent?.getStringExtra("tq_target")
         // Back: let the page step back one level (close a sheet, leave a page, go to the Library tab);
-        // when it is already at the Library's top level, close the app.
+        // when it is already at the Library's top level, go to the home screen as Home does: the music plays on.
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val w = Native.webView
                 if (w == null) { finish(); return }
                 w.evaluateJavascript("(function(){ try { return !!(window.tqBack && window.tqBack()); } catch (e) { return false; } })()") { r ->
-                    if (r != "true") finish()
+                    if (r != "true") moveTaskToBack(true)
                 }
             }
         })
         val wanted = ArrayList<String>()
         wanted += if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
         if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
+        // Saving a cover to Pictures needs this before Android 10 (same prompt as reading the music).
+        if (Build.VERSION.SDK_INT < 29) wanted += Manifest.permission.WRITE_EXTERNAL_STORAGE
         val missing = wanted.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) ActivityCompat.requestPermissions(this, missing.toTypedArray(), 1)
     }
@@ -176,6 +183,36 @@ class Bridge(private val ctx: Context) {
     fun hasAudioPermission(): Boolean {
         val p = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
         return ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** Copies a downloaded cover from the app's own storage to Pictures/Tanqi. Answers what went wrong, or "". */
+    @JavascriptInterface
+    fun savePicture(path: String, name: String): String {
+        return try {
+            val from = File(path)
+            if (Build.VERSION.SDK_INT >= 29) {
+                val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val uri = ctx.contentResolver.insert(images, ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Tanqi")
+                }) ?: return "the phone refused a new picture"
+                try {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { to -> from.inputStream().use { it.copyTo(to) } }
+                } catch (e: Exception) {
+                    ctx.contentResolver.delete(uri, null, null) // no empty picture left in the gallery
+                    throw e
+                }
+            } else {
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Tanqi")
+                dir.mkdirs()
+                val to = from.copyTo(File(dir, name), overwrite = true)
+                MediaScannerConnection.scanFile(ctx, arrayOf(to.path), null, null)
+            }
+            ""
+        } catch (e: Exception) {
+            e.message ?: e.toString()
+        }
     }
 
     /** Android stops showing the prompt after a refusal, so the page sends people to Settings. */

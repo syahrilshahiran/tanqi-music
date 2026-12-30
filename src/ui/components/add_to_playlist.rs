@@ -36,7 +36,10 @@ pub fn AddToPlaylist(track_ids: Vec<String>, class: Option<String>) -> Element {
                 PlusIcon { size: 14 }
             }
             if open() {
+                // Phone only, like the title: there this is a drawer.
+                div { class: "drawer-scrim", onclick: move |_| open.set(false) }
                 div { class: "add-to-playlist__menu",
+                    p { class: "add-to-playlist__title", "Add to playlist" }
                     for p in playlists.all() {
                         button {
                             key: "{p.id}",

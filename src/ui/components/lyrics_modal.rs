@@ -1,6 +1,6 @@
 use crate::ui::{
     api,
-    components::icons::CloseIcon,
+    components::{icons::CloseIcon, modal::Modal},
     jobs::{deep_dive_job, translate_lyrics_job, use_jobs, wait_for_job},
     settings::use_settings,
     util::time_ago,
@@ -8,34 +8,6 @@ use crate::ui::{
 use app_lib::lyrics_analyzer::LyricsTrack;
 use app_lib::models::{LyricsAnalysis, LyricsAnnotation, LyricsTranslation, TrackSummary};
 use dioxus::prelude::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-/// Escape-to-close for a modal (the TSX's `window` keydown listener). The
-/// listener is removed again when the component unmounts. Nested modals each
-/// register their own, so Escape closes the whole stack like before.
-pub fn use_escape_to_close(on_close: EventHandler<()>) {
-    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-    let id = use_hook(|| NEXT_ID.fetch_add(1, Ordering::Relaxed));
-    use_future(move || async move {
-        let mut ev = document::eval(&format!(
-            r#"
-            window.__tqEsc = window.__tqEsc || {{}};
-            const h = (e) => {{ if (e.key === "Escape") dioxus.send(1); }};
-            window.__tqEsc[{id}] = h;
-            window.addEventListener("keydown", h);
-            await new Promise(() => {{}});
-            "#
-        ));
-        while ev.recv::<i32>().await.is_ok() {
-            on_close.call(());
-        }
-    });
-    use_drop(move || {
-        document::eval(&format!(
-            "if (window.__tqEsc && window.__tqEsc[{id}]) {{ window.removeEventListener('keydown', window.__tqEsc[{id}]); delete window.__tqEsc[{id}]; }}"
-        ));
-    });
-}
 
 /// Korean (Hangul), Japanese (Hiragana/Katakana), and Chinese/Japanese
 /// (CJK ideographs) - the scripts a hover-translation is worth offering for.
@@ -203,7 +175,7 @@ pub fn LyricsModal(
     // moving away - clicking the same one again (or elsewhere) unpins it.
     let mut hovered_key = use_signal(|| None::<String>);
     let mut pinned_key = use_signal(|| None::<String>);
-    let active_key = pinned_key().or_else(|| hovered_key());
+    let active_key = pinned_key().or_else(&*hovered_key);
 
     // Only the column you *didn't* click scrolls - the one you clicked is
     // already where your cursor is, so leave it put and bring its counterpart
@@ -266,7 +238,6 @@ pub fn LyricsModal(
         })
     };
 
-    use_escape_to_close(on_close);
     // Phone: Lyrics and Analysis are tabs of one full-screen column instead of two squeezed side by side.
     let mut tab_analysis = use_signal(|| false);
 
@@ -288,153 +259,149 @@ pub fn LyricsModal(
     let show_an = show_analysis();
 
     rsx! {
-        div {
-            class: "modal-scrim lyrics-modal",
-            // A click outside the panel does not close it (it holds a long read and an analysis in progress):
-            // only the close button or Escape does. It is opened from within SongInfoModal's own backdrop, so
-            // the click must not bubble up and close that one either.
-            onclick: move |e| e.stop_propagation(),
-            div {
-                class: if show_an { "lyrics-modal__panel lyrics-modal__panel--wide" } else { "lyrics-modal__panel" },
-                onclick: move |e| e.stop_propagation(),
-                div { class: "lyrics-modal__header",
-                    div { class: "lyrics-modal__heading",
-                        p { class: "lyrics-modal__kicker", "Lyrics" }
-                        p { class: "lyrics-modal__title",
-                            "{track.title} "
-                            span { class: "lyrics-modal__artist", "· {track.artist}" }
-                        }
+        Modal {
+            class: "lyrics-modal",
+            panel_class: if show_an { "lyrics-modal__panel lyrics-modal__panel--wide" } else { "lyrics-modal__panel" },
+            // It holds a long read and an analysis in progress.
+            outside_closes: false,
+            on_close,
+            div { class: "lyrics-modal__header",
+                div { class: "lyrics-modal__heading",
+                    p { class: "lyrics-modal__kicker", "Lyrics" }
+                    p { class: "lyrics-modal__title",
+                        "{track.title} "
+                        span { class: "lyrics-modal__artist", "· {track.artist}" }
+                    }
+                }
+                button {
+                    onclick: move |_| on_close.call(()),
+                    class: "lyrics-modal__btn btn--icon",
+                    title: "Close",
+                    "aria-label": "Close",
+                    CloseIcon { size: 18 }
+                }
+            }
+
+            if show_an {
+                div { class: "lyrics-modal__tabs", role: "tablist",
+                    button {
+                        class: "lyrics-modal__tab",
+                        "aria-pressed": "{!tab_analysis()}",
+                        onclick: move |_| tab_analysis.set(false),
+                        "Lyrics"
                     }
                     button {
-                        onclick: move |_| on_close.call(()),
-                        class: "lyrics-modal__btn btn--icon",
-                        title: "Close",
-                        "aria-label": "Close",
-                        CloseIcon { size: 18 }
+                        class: "lyrics-modal__tab",
+                        "aria-pressed": "{tab_analysis()}",
+                        onclick: move |_| tab_analysis.set(true),
+                        "Analysis"
+                    }
+                }
+            }
+
+            div { class: "lyrics-modal__content",
+                if let Some(err) = error() {
+                    div { class: "alert-error lyrics-modal__error",
+                        "{err}"
                     }
                 }
 
-                if show_an {
-                    div { class: "lyrics-modal__tabs", role: "tablist",
-                        button {
-                            class: "lyrics-modal__tab",
-                            "aria-pressed": "{!tab_analysis()}",
-                            onclick: move |_| tab_analysis.set(false),
-                            "Lyrics"
-                        }
-                        button {
-                            class: "lyrics-modal__tab",
-                            "aria-pressed": "{tab_analysis()}",
-                            onclick: move |_| tab_analysis.set(true),
-                            "Analysis"
-                        }
-                    }
-                }
-
-                div { class: "lyrics-modal__content",
-                    if let Some(err) = error() {
-                        div { class: "alert-error lyrics-modal__error",
-                            "{err}"
-                        }
-                    }
-
+                div {
+                    class: match (show_an, tab_analysis()) {
+                        (true, true) => "lyrics-modal__columns lyrics-modal__columns--split lyrics-modal__columns--analysis",
+                        (true, false) => "lyrics-modal__columns lyrics-modal__columns--split lyrics-modal__columns--lyrics",
+                        _ => "lyrics-modal__columns",
+                    },
                     div {
-                        class: match (show_an, tab_analysis()) {
-                            (true, true) => "lyrics-modal__columns lyrics-modal__columns--split lyrics-modal__columns--analysis",
-                            (true, false) => "lyrics-modal__columns lyrics-modal__columns--split lyrics-modal__columns--lyrics",
-                            _ => "lyrics-modal__columns",
-                        },
-                        div {
-                            onmounted: move |e| lyrics_column.set(Some(e.data())),
-                            class: "lyrics-modal__lyrics",
-                            if is_non_english() && ai_on {
-                                div { class: "lyrics-modal__translate-bar",
-                                    span { class: "truncate",
-                                        if translation_now.is_some() {
-                                            "Hover a dotted line for its English translation"
-                                        } else if let Some(e) = translate_error() {
-                                            "{e}"
-                                        } else {
-                                            "Non-English lyrics detected"
-                                        }
+                        onmounted: move |e| lyrics_column.set(Some(e.data())),
+                        class: "lyrics-modal__lyrics",
+                        if is_non_english() && ai_on {
+                            div { class: "lyrics-modal__translate-bar",
+                                span { class: "truncate",
+                                    if translation_now.is_some() {
+                                        "Hover a dotted line for its English translation"
+                                    } else if let Some(e) = translate_error() {
+                                        "{e}"
+                                    } else {
+                                        "Non-English lyrics detected"
                                     }
-                                    button {
-                                        onclick: move |_| start_translate.call(translation.peek().is_some()),
-                                        disabled: translating(),
-                                        class: "lyrics-modal__btn lyrics-modal__btn--compact",
-                                        if translating() {
-                                            "Queued - you can close this"
-                                        } else if translation_now.is_some() {
-                                            "Re-translate"
-                                        } else {
-                                            "[AI] Translate"
-                                        }
+                                }
+                                button {
+                                    onclick: move |_| start_translate.call(translation.peek().is_some()),
+                                    disabled: translating(),
+                                    class: "lyrics-modal__btn lyrics-modal__btn--compact",
+                                    if translating() {
+                                        "Queued - you can close this"
+                                    } else if translation_now.is_some() {
+                                        "Re-translate"
+                                    } else {
+                                        "[AI] Translate"
                                     }
                                 }
                             }
-                            div { class: "lyrics-modal__lines",
-                                for group in groups.iter() {
-                                    {
-                                        let annotated = group.annotated;
-                                        let is_active = annotated && active_key.as_deref() == Some(group.key.as_str());
-                                        let (k_enter, k_click) = (group.key.clone(), group.key.clone());
-                                        rsx! {
-                                            div {
-                                                key: "{group.key}",
-                                                id: "lyr-grp-{group.key}",
-                                                onmouseenter: move |_| {
-                                                    if annotated {
-                                                        hovered_key.set(Some(k_enter.clone()));
-                                                    }
-                                                },
-                                                onmouseleave: move |_| hovered_key.set(None),
-                                                onclick: move |_| {
-                                                    if annotated {
-                                                        toggle_pin(k_click.clone(), true);
-                                                    }
-                                                },
-                                                class: if !annotated {
-                                                    "lyrics-modal__group"
-                                                } else if is_active {
-                                                    "lyrics-modal__mark lyrics-modal__mark--active"
-                                                } else {
-                                                    "lyrics-modal__mark"
-                                                },
-                                                for (number, text) in group.lines.iter() {
-                                                    {
-                                                        let number = *number;
-                                                        let translated = translation_now
-                                                            .as_ref()
-                                                            .and_then(|t| t.translations.get(number - 1))
-                                                            .map(|s| s.trim().to_string())
-                                                            .unwrap_or_default();
-                                                        let has_translation = !translated.is_empty() && translated != text.trim();
-                                                        rsx! {
-                                                            p {
-                                                                key: "{number}",
-                                                                class: "lyrics-modal__line",
-                                                                onmousemove: move |e| {
-                                                                    if has_translation {
-                                                                        let c = e.client_coordinates();
-                                                                        show_translate_tooltip(c.x, c.y, number);
-                                                                    }
-                                                                },
-                                                                onmouseleave: move |_| {
-                                                                    if has_translation {
-                                                                        if *hover_line.peek() == Some(number) {
-                                                                            hover_line.set(None);
-                                                                        }
-                                                                        let cur = *translate_tooltip.peek();
-                                                                        if matches!(cur, Some((n, _, _)) if n == number) {
-                                                                            translate_tooltip.set(None);
-                                                                        }
-                                                                    }
-                                                                },
-                                                                span { class: "lyrics-modal__num", "{number}" }
-                                                                span {
-                                                                    class: if has_translation { "lyrics-modal__text--translated" } else { "" },
-                                                                    "{text}"
+                        }
+                        div { class: "lyrics-modal__lines",
+                            for group in groups.iter() {
+                                {
+                                    let annotated = group.annotated;
+                                    let is_active = annotated && active_key.as_deref() == Some(group.key.as_str());
+                                    let (k_enter, k_click) = (group.key.clone(), group.key.clone());
+                                    rsx! {
+                                        div {
+                                            key: "{group.key}",
+                                            id: "lyr-grp-{group.key}",
+                                            onmouseenter: move |_| {
+                                                if annotated {
+                                                    hovered_key.set(Some(k_enter.clone()));
+                                                }
+                                            },
+                                            onmouseleave: move |_| hovered_key.set(None),
+                                            onclick: move |_| {
+                                                if annotated {
+                                                    toggle_pin(k_click.clone(), true);
+                                                }
+                                            },
+                                            class: if !annotated {
+                                                "lyrics-modal__group"
+                                            } else if is_active {
+                                                "lyrics-modal__mark lyrics-modal__mark--active"
+                                            } else {
+                                                "lyrics-modal__mark"
+                                            },
+                                            for (number, text) in group.lines.iter() {
+                                                {
+                                                    let number = *number;
+                                                    let translated = translation_now
+                                                        .as_ref()
+                                                        .and_then(|t| t.translations.get(number - 1))
+                                                        .map(|s| s.trim().to_string())
+                                                        .unwrap_or_default();
+                                                    let has_translation = !translated.is_empty() && translated != text.trim();
+                                                    rsx! {
+                                                        p {
+                                                            key: "{number}",
+                                                            class: "lyrics-modal__line",
+                                                            onmousemove: move |e| {
+                                                                if has_translation {
+                                                                    let c = e.client_coordinates();
+                                                                    show_translate_tooltip(c.x, c.y, number);
                                                                 }
+                                                            },
+                                                            onmouseleave: move |_| {
+                                                                if has_translation {
+                                                                    if *hover_line.peek() == Some(number) {
+                                                                        hover_line.set(None);
+                                                                    }
+                                                                    let cur = *translate_tooltip.peek();
+                                                                    if matches!(cur, Some((n, _, _)) if n == number) {
+                                                                        translate_tooltip.set(None);
+                                                                    }
+                                                                }
+                                                            },
+                                                            span { class: "lyrics-modal__num", "{number}" }
+                                                            span {
+                                                                class: if has_translation { "lyrics-modal__text--translated" } else { "" },
+                                                                "{text}"
                                                             }
                                                         }
                                                     }
@@ -444,106 +411,106 @@ pub fn LyricsModal(
                                     }
                                 }
                             }
-                            if let (Some((line, x, y)), Some(t)) = (tooltip_now, translation_now.as_ref()) {
-                                if let Some(text) = t.translations.get(line - 1).filter(|s| !s.is_empty()) {
-                                    div {
-                                        class: "lyrics-modal__tooltip",
-                                        style: "left: {x + 14.0}px; top: {y + 14.0}px",
-                                        "{text}"
-                                    }
+                        }
+                        if let (Some((line, x, y)), Some(t)) = (tooltip_now, translation_now.as_ref()) {
+                            if let Some(text) = t.translations.get(line - 1).filter(|s| !s.is_empty()) {
+                                div {
+                                    class: "lyrics-modal__tooltip",
+                                    style: "left: {x + 14.0}px; top: {y + 14.0}px",
+                                    "{text}"
                                 }
                             }
                         }
+                    }
 
-                        if show_an {
-                            div { class: "lyrics-modal__analysis",
-                                if is_loading {
-                                    div { class: "lyrics-modal__loading",
-                                        span {
-                                            "Queued for {ai_model.clone().unwrap_or_else(|| \"the AI model\".to_string())}"
-                                            " - you can close this; it keeps running and you'll get a notification"
-                                        }
-                                        span { class: "lyrics-modal__bounce", "aria-hidden": "true",
-                                            span {}
-                                            span {}
-                                            span {}
+                    if show_an {
+                        div { class: "lyrics-modal__analysis",
+                            if is_loading {
+                                div { class: "lyrics-modal__loading",
+                                    span {
+                                        "Queued for {ai_model.clone().unwrap_or_else(|| \"the AI model\".to_string())}"
+                                        " - you can close this; it keeps running and you'll get a notification"
+                                    }
+                                    span { class: "lyrics-modal__bounce", "aria-hidden": "true",
+                                        span {}
+                                        span {}
+                                        span {}
+                                    }
+                                }
+                            } else if current.is_none() {
+                                div { class: "lyrics-modal__notice",
+                                    h3 { class: "section-label lyrics-modal__heading-label", "[AI] Deep dive" }
+                                    p { class: "lyrics-modal__vibe",
+                                        if ai_remote {
+                                            "This sends this song's lyrics to {ai_provider.label()} ({ai_model.clone().unwrap_or_default()}), which writes a vibe summary, topics, entities and notes on the lines worth explaining. Only the title, artist and lyrics are sent, and they leave your machine."
+                                        } else {
+                                            "This reads the lyrics with {ai_model.clone().unwrap_or_else(|| \"your local model\".to_string())} on your own machine and writes a vibe summary, topics, entities and notes on the lines worth explaining. Nothing leaves your own machine or network."
                                         }
                                     }
-                                } else if current.is_none() {
-                                    div { class: "lyrics-modal__notice",
-                                        h3 { class: "section-label lyrics-modal__heading-label", "[AI] Deep dive" }
-                                        p { class: "lyrics-modal__vibe",
-                                            if ai_remote {
-                                                "This sends this song's lyrics to {ai_provider.label()} ({ai_model.clone().unwrap_or_default()}), which writes a vibe summary, topics, entities and notes on the lines worth explaining. Only the title, artist and lyrics are sent, and they leave your machine."
-                                            } else {
-                                                "This reads the lyrics with {ai_model.clone().unwrap_or_else(|| \"your local model\".to_string())} on your own machine and writes a vibe summary, topics, entities and notes on the lines worth explaining. Nothing leaves your own machine or network."
-                                            }
-                                        }
-                                        p { class: "lyrics-modal__none",
-                                            if ai_remote {
-                                                "It can take a few seconds to a minute, and it may use your provider's credit or quota. The result is saved, so it only needs to run once per track."
-                                            } else {
-                                                "It can take a minute or more, and it uses your GPU or CPU while it runs. The result is saved, so it only needs to run once per track."
-                                            }
-                                        }
-                                        button {
-                                            onclick: move |_| run.call(false),
-                                            class: "lyrics-modal__btn lyrics-modal__btn--wide lyrics-modal__run",
-                                            "[AI] Run deep dive"
+                                    p { class: "lyrics-modal__none",
+                                        if ai_remote {
+                                            "It can take a few seconds to a minute, and it may use your provider's credit or quota. The result is saved, so it only needs to run once per track."
+                                        } else {
+                                            "It can take a minute or more, and it uses your GPU or CPU while it runs. The result is saved, so it only needs to run once per track."
                                         }
                                     }
-                                } else if let Some(a) = current.as_ref() {
-                                    h3 { class: "section-label lyrics-modal__heading-label", "Vibe" }
-                                    p { class: "lyrics-modal__vibe", "{a.vibe_summary}" }
-
-                                    if !a.topics.is_empty() {
-                                        div { class: "lyrics-modal__block",
-                                            h3 { class: "section-label lyrics-modal__heading-label lyrics-modal__heading-label--md", "Topics" }
-                                            div { class: "lyrics-modal__tags",
-                                                for topic in a.topics.iter() {
-                                                    span { key: "{topic}", class: "lyrics-modal__tag", "{topic}" }
-                                                }
-                                            }
-                                        }
+                                    button {
+                                        onclick: move |_| run.call(false),
+                                        class: "lyrics-modal__btn lyrics-modal__btn--wide lyrics-modal__run",
+                                        "[AI] Run deep dive"
                                     }
+                                }
+                            } else if let Some(a) = current.as_ref() {
+                                h3 { class: "section-label lyrics-modal__heading-label", "Vibe" }
+                                p { class: "lyrics-modal__vibe", "{a.vibe_summary}" }
 
-                                    if !a.entities.is_empty() {
-                                        div { class: "lyrics-modal__block lyrics-modal__block--lg",
-                                            h3 { class: "section-label lyrics-modal__heading-label lyrics-modal__heading-label--md", "Entities" }
-                                            div { class: "lyrics-modal__tags",
-                                                for entity in a.entities.iter() {
-                                                    span { key: "{entity}", class: "lyrics-modal__tag", "{entity}" }
-                                                }
+                                if !a.topics.is_empty() {
+                                    div { class: "lyrics-modal__block",
+                                        h3 { class: "section-label lyrics-modal__heading-label lyrics-modal__heading-label--md", "Topics" }
+                                        div { class: "lyrics-modal__tags",
+                                            for topic in a.topics.iter() {
+                                                span { key: "{topic}", class: "lyrics-modal__tag", "{topic}" }
                                             }
                                         }
                                     }
+                                }
 
-                                    h3 { class: "section-label lyrics-modal__heading-label lyrics-modal__heading-label--lg", "Annotations" }
-                                    if sorted_annotations.is_empty() {
-                                        p { class: "lyrics-modal__none", "Nothing flagged as worth explaining for this track." }
-                                    } else {
-                                        div { class: "lyrics-modal__annotations",
-                                            for ann in sorted_annotations.iter() {
-                                                {
-                                                    let key = format!("{}-{}", ann.start_line, ann.end_line);
-                                                    let is_active = active_key.as_deref() == Some(key.as_str());
-                                                    let (k_enter, k_click) = (key.clone(), key.clone());
-                                                    let label = if ann.start_line == ann.end_line {
-                                                        format!("Line {}", ann.start_line)
-                                                    } else {
-                                                        format!("Lines {}-{}", ann.start_line, ann.end_line)
-                                                    };
-                                                    rsx! {
-                                                        div {
-                                                            key: "{key}",
-                                                            id: "lyr-ann-{key}",
-                                                            onmouseenter: move |_| hovered_key.set(Some(k_enter.clone())),
-                                                            onmouseleave: move |_| hovered_key.set(None),
-                                                            onclick: move |_| toggle_pin(k_click.clone(), false),
-                                                            class: if is_active { "lyrics-modal__mark lyrics-modal__mark--active" } else { "lyrics-modal__mark" },
-                                                            p { class: "lyrics-modal__ann-label", "{label}" }
-                                                            p { class: "lyrics-modal__ann-text", "{ann.meaning}" }
-                                                        }
+                                if !a.entities.is_empty() {
+                                    div { class: "lyrics-modal__block lyrics-modal__block--lg",
+                                        h3 { class: "section-label lyrics-modal__heading-label lyrics-modal__heading-label--md", "Entities" }
+                                        div { class: "lyrics-modal__tags",
+                                            for entity in a.entities.iter() {
+                                                span { key: "{entity}", class: "lyrics-modal__tag", "{entity}" }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                h3 { class: "section-label lyrics-modal__heading-label lyrics-modal__heading-label--lg", "Annotations" }
+                                if sorted_annotations.is_empty() {
+                                    p { class: "lyrics-modal__none", "Nothing flagged as worth explaining for this track." }
+                                } else {
+                                    div { class: "lyrics-modal__annotations",
+                                        for ann in sorted_annotations.iter() {
+                                            {
+                                                let key = format!("{}-{}", ann.start_line, ann.end_line);
+                                                let is_active = active_key.as_deref() == Some(key.as_str());
+                                                let (k_enter, k_click) = (key.clone(), key.clone());
+                                                let label = if ann.start_line == ann.end_line {
+                                                    format!("Line {}", ann.start_line)
+                                                } else {
+                                                    format!("Lines {}-{}", ann.start_line, ann.end_line)
+                                                };
+                                                rsx! {
+                                                    div {
+                                                        key: "{key}",
+                                                        id: "lyr-ann-{key}",
+                                                        onmouseenter: move |_| hovered_key.set(Some(k_enter.clone())),
+                                                        onmouseleave: move |_| hovered_key.set(None),
+                                                        onclick: move |_| toggle_pin(k_click.clone(), false),
+                                                        class: if is_active { "lyrics-modal__mark lyrics-modal__mark--active" } else { "lyrics-modal__mark" },
+                                                        p { class: "lyrics-modal__ann-label", "{label}" }
+                                                        p { class: "lyrics-modal__ann-text", "{ann.meaning}" }
                                                     }
                                                 }
                                             }
@@ -554,28 +521,28 @@ pub fn LyricsModal(
                         }
                     }
                 }
+            }
 
-                div { class: "lyrics-modal__footer",
-                    if let Some(a) = current.as_ref() {
-                        span { class: "truncate", "{a.model} · {time_ago(&a.created_at)}" }
+            div { class: "lyrics-modal__footer",
+                if let Some(a) = current.as_ref() {
+                    span { class: "truncate", "{a.model} · {time_ago(&a.created_at)}" }
+                    button {
+                        onclick: move |_| run.call(true),
+                        disabled: is_loading,
+                        class: "lyrics-modal__btn lyrics-modal__btn--compact",
+                        "Re-analyze"
+                    }
+                } else if ai_on {
+                    span { class: "truncate",
+                        if let Some(m) = ai_model.as_ref() {
+                            "Uses {m}"
+                        }
+                    }
+                    if !show_an {
                         button {
-                            onclick: move |_| run.call(true),
-                            disabled: is_loading,
-                            class: "lyrics-modal__btn lyrics-modal__btn--compact",
-                            "Re-analyze"
-                        }
-                    } else if ai_on {
-                        span { class: "truncate",
-                            if let Some(m) = ai_model.as_ref() {
-                                "Uses {m}"
-                            }
-                        }
-                        if !show_an {
-                            button {
-                                onclick: move |_| open_deep_dive.call(()),
-                                class: "lyrics-modal__btn lyrics-modal__btn--wide",
-                                "[AI] Deep dive"
-                            }
+                            onclick: move |_| open_deep_dive.call(()),
+                            class: "lyrics-modal__btn lyrics-modal__btn--wide",
+                            "[AI] Deep dive"
                         }
                     }
                 }

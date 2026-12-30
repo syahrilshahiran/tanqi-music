@@ -1,0 +1,54 @@
+/* On a phone, whatever a button opens over the page is a drawer: it slides up from the bottom edge, over the tab bar
+ * and the player, and is put away by a swipe down (assets/drawer.js), a tap on the dimmed page, Back or its X.
+ * Last by filename, so these win over each window's own size and place. The first-run window is not one: it can't be
+ * put away. */
+.drawer-scrim, .add-to-playlist__title { display: none; }
+@keyframes tq-drawer-in { from { transform: translateY(100%); } }
+
+@media (max-width: 959.98px) {
+  .modal-scrim.modal-scrim.modal-scrim:not(.onboarding) { align-items: flex-end; padding: 0; z-index: 90; }
+  .modal-scrim:not(.onboarding) > :not(.modal-scrim) { width: 100%; max-width: none; max-height: 88dvh; }
+
+  .modal-scrim:not(.onboarding) > :not(.modal-scrim),
+  .queue-panel, .lyrics-panel, .player-bar__eq-panel .eq, .library__tools--open, .add-to-playlist__menu {
+    border-width: 1px 0 0; border-radius: .9rem .9rem 0 0 !important; padding-bottom: var(--safe-b);
+  }
+  /* `backwards`, not `both`: a transform kept on would trap the windows opened from inside this one. */
+  .modal-scrim:not(.onboarding) > :not(.modal-scrim),
+  .player-bar__queue > .queue-panel, .lyrics-panel, .player-bar__eq-panel, .library__tools--open, .add-to-playlist__menu {
+    animation: tq-drawer-in .26s cubic-bezier(.2, .8, .3, 1) backwards;
+  }
+  /* The handle that says it can be swiped away. */
+  :is(.song-info__panel, .aam, .confirm__panel, .folders__panel, .track-sheet__panel, .lyrics-modal__panel, .artwork-modal__panel, .queue-panel, .lyrics-panel, .eq, .add-to-playlist__menu)::before {
+    content: ""; display: block; flex: none; align-self: center; width: 2.5rem; height: .25rem; margin: .5rem auto .125rem; border-radius: 1rem !important; background: var(--color-zinc-500);
+  }
+  .eq::before { margin-top: 0; }
+  .library__tools--open::before { background: var(--color-zinc-500); border-radius: 1rem !important; }
+  .confirm__panel, .track-sheet__panel { padding-top: 0 !important; padding-bottom: calc(1rem + var(--safe-b)) !important; }
+  /* Tall enough for the usual ten bands, so a swipe on a fader never has to scroll as well. */
+  .player-bar__eq-panel .eq { max-height: 92dvh; padding-bottom: calc(1rem + var(--safe-b)); }
+  /* The mini player's: only the panel itself is sized and scrolls, not the wrapper round it as well. */
+  .modal-scrim.cmw__scrim > :has(> .eq) { max-height: none; overflow: visible; border: 0; }
+  .cmw__scrim .eq { max-width: none; max-height: 88dvh; border-width: 1px 0 0; border-radius: .9rem .9rem 0 0 !important; }
+  .library__tools--open { padding-bottom: calc(1rem + var(--safe-b)); }
+
+  /* The lyrics reader wants the height, but still shows the page it came from at the top. */
+  .modal-scrim.modal-scrim.lyrics-modal > .lyrics-modal__panel { height: 94dvh; max-height: 94dvh; }
+  .lyrics-modal__header { padding-top: .5rem; }
+  /* The picture: on a surface like the rest, instead of floating in the dark. */
+  .modal-scrim.artwork-modal > .artwork-modal__panel { gap: .75rem; padding: 0 1rem calc(1rem + var(--safe-b)); background: var(--surface); border: solid var(--hairline); border-width: 1px 0 0; }
+
+  /* The panels of the player bar, and "Add to playlist": the same dimmed page behind them, which takes the tap. */
+  .drawer-scrim { display: block; position: fixed; inset: 0; z-index: 79; background: rgba(25,23,36,.45); }
+  .add-to-playlist .drawer-scrim { z-index: 89; }
+  html:has(.drawer-scrim) { overflow: hidden; }
+  .add-to-playlist__menu { position: fixed; left: 0; right: 0; top: auto; bottom: 0; z-index: 90; width: auto; max-height: 70dvh; }
+  .add-to-playlist__title { display: block; padding: .5rem 1rem; font-size: 1rem; font-weight: 600; }
+  .add-to-playlist__item { min-height: 2.75rem; padding: 0 1rem; font-size: .8125rem; }
+  .add-to-playlist__new { padding: .75rem 1rem; }
+  .add-to-playlist__new input { min-height: 2.75rem; padding: 0 .75rem; font-size: 16px; }
+  .add-to-playlist__new .dev-tag { min-height: 2.75rem; padding: 0 1rem; width: auto; }
+}
+@media (max-width: 959.98px) and (prefers-reduced-motion: reduce) {
+  .modal-scrim > *, .queue-panel, .lyrics-panel, .player-bar__eq-panel, .library__tools--open, .add-to-playlist__menu { animation: none !important; }
+}

@@ -20,7 +20,7 @@ pub use media_session::use_mpris;
 use media_session::push_now_playing;
 use super::engine::{cmd, volume_gain, waveform_from};
 pub use super::play_queue::RepeatMode;
-use super::play_queue::{build_shuffle_order, resolve_next_index};
+use super::play_queue::{build_shuffle_order, index_after_move, next_after_failure, resolve_next_index, resolve_previous_index};
 
 /// Starting-point frequencies for a never-analyzed track.
 pub const EQ_FREQUENCIES: [f32; 10] = [31.0, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
@@ -31,10 +31,12 @@ const DEFAULT_EQ_Q: f32 = 1.4;
 const MAX_NORMALIZATION_DB: f32 = 8.0;
 const TARGET_LEVEL_DBFS: f32 = -14.0;
 
+/// Further into a Track than this, Previous restarts it instead of leaving it.
+const RESTART_AFTER_SECONDS: f64 = 3.0;
+/// A second click on the same row within this time is the other half of a double-click.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+
 const VOLUME_STORAGE_KEY: &str = "tanqi-volume";
-/// The Play queue (ids and which one is current) and the position in the current Track,
-/// kept so the app can pick up where it left off. The position changes every few seconds,
-/// so it is stored apart from the (possibly long) queue.
 
 /// One live tone-EQ band; both `freq` and the band count are freely
 /// user-adjustable.
@@ -64,6 +66,13 @@ fn norm_db(analysis: &Option<AudioAnalysis>) -> Option<f32> {
     })
 }
 
+/// Where seeking `by` seconds from `position` lands. Forward it stops a second short of the end, so the
+/// key itself never skips to the next Track (the last second then plays out as usual); None when there is nowhere to go.
+fn seek_target(position: f64, by: f64, duration: f64) -> Option<f64> {
+    let to = (position + by).clamp(0.0, (duration - 1.0).max(0.0));
+    (duration > 0.0 && (by < 0.0 || to > position)).then_some(to)
+}
+
 #[derive(Clone, PartialEq)]
 struct PendingLoad {
     token: u64,
@@ -71,6 +80,13 @@ struct PendingLoad {
     analysis: Option<AudioAnalysis>,
     /// Where in the Track to start (non-zero when picking up a restored session).
     offset: f64,
+}
+
+#[derive(Clone, PartialEq)]
+struct ClearedQueue {
+    queue: Vec<TrackSummary>,
+    index: usize,
+    order: Option<Vec<usize>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -111,15 +127,23 @@ pub struct Player {
     pub muted: Signal<bool>,
     // internals
     shuffle_order: Signal<Option<Vec<usize>>>,
+    /// The queue as it was before "Clear", while that can still be undone.
+    cleared: Signal<Option<ClearedQueue>>,
     load_token: Signal<u64>,
     next_token: Signal<u64>,
-    user_touched_eq: Signal<bool>,
+    pub user_touched_eq: Signal<bool>,
     pending: Signal<Option<PendingLoad>>,
     /// Set after a restart restored the last session: the current Track is not loaded yet
     /// (nothing plays until the user presses play), and this is where in it to start.
     resume_at: Signal<Option<f64>>,
     next_info: Signal<Option<NextInfo>>,
+    /// Loads that failed since a Track last started (see `load_failed`).
+    failures: Signal<usize>,
     correction_structure: Signal<bool>,
+    /// When the user last pressed play/pause (see the `time` event).
+    last_toggle: Signal<Option<std::time::Instant>>,
+    /// The row last clicked, and when (see `play_or_toggle`).
+    last_row_click: Signal<Option<(String, std::time::Instant)>>,
     /// The app's shared settings, handed in by whoever provides the player.
     settings: Signal<app_lib::models::AppSettings>,
 }
@@ -148,13 +172,17 @@ pub fn use_player_provider(settings: Signal<app_lib::models::AppSettings>) -> Pl
         volume: Signal::new(1.0),
         muted: Signal::new(false),
         shuffle_order: Signal::new(None),
+        cleared: Signal::new(None),
         load_token: Signal::new(0),
         next_token: Signal::new(0),
         user_touched_eq: Signal::new(false),
         pending: Signal::new(None),
         resume_at: Signal::new(None),
         next_info: Signal::new(None),
+        failures: Signal::new(0),
         correction_structure: Signal::new(true),
+        last_toggle: Signal::new(None),
+        last_row_click: Signal::new(None),
         settings,
     });
 
@@ -311,6 +339,30 @@ impl Player {
         match v["ev"].as_str().unwrap_or("") {
             "time" => {
                 this.position.set(v["t"].as_f64().unwrap_or(0.0));
+                // The engine is the truth about whether sound is coming out: if it is playing while the
+                // button says paused (the two drifted apart), correct the button so it can be pressed to
+                // stop. The grace period skips ticks that were already in flight when the user paused.
+                let settled = this.last_toggle.peek().is_none_or(|t| t.elapsed() > std::time::Duration::from_millis(800));
+                if v["playing"].as_bool() == Some(true) && settled && !*this.is_playing.peek() && !*this.loading.peek() {
+                    this.is_playing.set(true);
+                }
+            }
+            // The spacebar (see the key handler in engine.js).
+            "toggle" => {
+                if !*this.loading.peek() {
+                    this.toggle_play_pause();
+                }
+            }
+            // The arrow keys (same place).
+            "previous" => this.play_previous(),
+            "next" => this.play_next(),
+            "seekBy" => {
+                let by = v["seconds"].as_f64().unwrap_or(0.0);
+                if this.current_index.peek().is_some() && !*this.loading.peek() {
+                    if let Some(to) = seek_target(this.get_position(), by, *this.duration.peek()) {
+                        this.seek_to(to);
+                    }
+                }
             }
             "loaded" => {
                 let token = v["token"].as_u64().unwrap_or(0);
@@ -326,8 +378,7 @@ impl Player {
             "loadError" => {
                 let token = v["token"].as_u64().unwrap_or(0);
                 if token == *this.load_token.peek() {
-                    this.error.set(Some(v["message"].as_str().unwrap_or("playback failed").to_string()));
-                    this.loading.set(false);
+                    this.load_failed(v["message"].as_str().unwrap_or("playback failed"));
                 }
             }
             "promoted" => {
@@ -337,6 +388,9 @@ impl Player {
                     return;
                 }
                 this.next_info.set(None);
+                this.error.set(None);
+                this.failures.set(0);
+                this.resume_at.set(None);
                 this.duration.set(v["duration"].as_f64().unwrap_or(0.0));
                 this.waveform.set(waveform_from(&v["waveform"]));
                 this.analysis.set(next.analysis.clone());
@@ -401,8 +455,7 @@ impl Player {
             match Self::resolve_source(&track, with_analysis).await {
                 Err(e) => {
                     if token == *this.load_token.peek() {
-                        this.error.set(Some(e));
-                        this.loading.set(false);
+                        this.load_failed(&e);
                     }
                 }
                 Ok((url, analysis)) => {
@@ -414,6 +467,32 @@ impl Player {
                 }
             }
         });
+    }
+
+    /// The current Track couldn't be loaded (missing, corrupt, a format the webview can't decode): says so
+    /// and moves on to the next one, so one bad file doesn't end the queue.
+    fn load_failed(&self, message: &str) {
+        let mut this = *self;
+        this.loading.set(false);
+        let failures = *this.failures.peek() + 1;
+        let queue = this.queue.peek().clone();
+        let index = *this.current_index.peek();
+        let title = index.and_then(|i| queue.get(i)).map(|t| t.title.clone()).unwrap_or_default();
+        let next = index.and_then(|i| {
+            next_after_failure(i, queue.len(), self.shuffle_order_if_on_peek().as_ref(), *this.repeat.peek(), failures)
+        });
+        if let Some((ni, track)) = next.and_then(|ni| Some((ni, queue.get(ni)?.clone()))) {
+            this.failures.set(failures);
+            this.current_index.set(Some(ni));
+            self.load_and_play(track, ni);
+            // After the load, which clears the last error. It stays up while the next Track plays.
+            this.error.set(Some(format!("Skipped \u{201c}{title}\u{201d}: {message}")));
+        } else {
+            this.failures.set(0);
+            // The engine holds nothing to resume, so pressing play has to load the Track again.
+            this.resume_at.set(Some(0.0));
+            this.error.set(Some(format!("Couldn't play \u{201c}{title}\u{201d}: {message}")));
+        }
     }
 
     fn seed_eq_from(&self, analysis: &Option<AudioAnalysis>) {
@@ -428,6 +507,7 @@ impl Player {
 
     fn start_track(&self, p: PendingLoad, duration: f64, waveform: Vec<f32>) {
         let mut this = *self;
+        this.failures.set(0);
         this.duration.set(duration);
         this.waveform.set(waveform);
         this.analysis.set(p.analysis.clone());
@@ -445,8 +525,6 @@ impl Player {
         this.schedule_prefetch(p.index);
     }
 
-    /// Downloads/decodes the track after `index` ahead of time. A failure
-    /// just means that transition isn't gapless.
     // ---- transport ----
 
     /// Starts playing `track`; `queue`, if given, becomes the play queue
@@ -456,6 +534,7 @@ impl Player {
         let next_queue = queue.unwrap_or_else(|| vec![track.clone()]);
         let idx = next_queue.iter().position(|t| t.id == track.id).unwrap_or(0);
         self.reset_prefetch();
+        this.cleared.set(None);
         if this.shuffle_order.peek().is_some() {
             this.shuffle_order.set(Some(build_shuffle_order(next_queue.len(), idx)));
         }
@@ -464,10 +543,29 @@ impl Player {
         self.load_and_play(track, idx);
     }
 
+    /// A click on a Track's row: plays it, or pauses / resumes it when it is already the current one. A
+    /// double-click counts as one click, or its second half would pause what the first just started.
+    pub fn play_or_toggle(&self, track: TrackSummary, queue: Vec<TrackSummary>) {
+        let mut this = *self;
+        let doubled = this.last_row_click.peek().as_ref().is_some_and(|(id, at)| *id == track.id && at.elapsed() < DOUBLE_CLICK);
+        this.last_row_click.set(Some((track.id.clone(), std::time::Instant::now())));
+        if doubled {
+            return;
+        }
+        let index = *this.current_index.peek();
+        let is_current = index.and_then(|i| this.queue.peek().get(i).map(|t| t.id == track.id)).unwrap_or(false);
+        if !is_current {
+            self.play_track(track, Some(queue));
+        } else if !*this.loading.peek() {
+            self.toggle_play_pause();
+        }
+    }
+
     pub fn toggle_play_pause(&self) {
         let mut this = *self;
         // Read it out first: `peek()` holds a borrow that clearing it (in `load_and_play_at`) would trip over.
         let resume_at = *this.resume_at.peek();
+        this.last_toggle.set(Some(std::time::Instant::now()));
         if *this.is_playing.peek() {
             cmd("pause", json!({}));
             this.is_playing.set(false);
@@ -492,6 +590,12 @@ impl Player {
 
         // Repeat-one restarts the buffer that's already decoded.
         if repeat == RepeatMode::One {
+            if this.resume_at.peek().is_some() {
+                // Stopped or just restored: nothing is decoded yet.
+                this.resume_at.set(Some(0.0));
+                self.toggle_play_pause();
+                return;
+            }
             this.position.set(0.0);
             cmd("seek", json!({"t": 0}));
             if !*this.is_playing.peek() {
@@ -517,26 +621,17 @@ impl Player {
         self.load_and_play(next, ni);
     }
 
+    /// Back to the start of the current Track, or to the one before it when pressed near the start.
     pub fn play_previous(&self) {
         let mut this = *self;
         let Some(idx) = *this.current_index.peek() else { return };
         let queue = this.queue.peek().clone();
-        let prev_idx = match self.shuffle_order_if_on_peek() {
-            Some(order) if order.len() == queue.len() => {
-                let pos = order.iter().position(|&i| i == idx).unwrap_or(0);
-                if pos == 0 {
-                    return;
-                }
-                order[pos - 1]
-            }
-            _ => {
-                if idx == 0 {
-                    return;
-                }
-                idx - 1
-            }
+        let previous = resolve_previous_index(idx, queue.len(), self.shuffle_order_if_on_peek().as_ref());
+        let target = previous.filter(|_| self.get_position() <= RESTART_AFTER_SECONDS);
+        let Some((prev_idx, prev)) = target.and_then(|i| Some((i, queue.get(i)?.clone()))) else {
+            self.seek_to(0.0);
+            return;
         };
-        let Some(prev) = queue.get(prev_idx).cloned() else { return };
         self.reset_prefetch();
         this.current_index.set(Some(prev_idx));
         self.load_and_play(prev, prev_idx);
@@ -570,23 +665,43 @@ impl Player {
         this.muted.set(!m);
     }
 
-    /// Stops playback and clears the queue entirely - hides the player bar.
+    /// Stops playback and goes back to the start of the current Track. The queue stays, so pressing play
+    /// starts it again (which loads it: the engine lets go of the audio).
     pub fn stop(&self) {
         let mut this = *self;
+        if this.current_index.peek().is_none() {
+            return;
+        }
+        // Whatever is still loading is no longer wanted.
         let t = *this.load_token.peek() + 1;
         this.load_token.set(t);
+        this.pending.set(None);
         self.reset_prefetch();
+        this.next_info.set(None);
         cmd("stop", json!({}));
-        this.shuffle_order.set(None);
-        this.queue.set(vec![]);
-        this.current_index.set(None);
-        this.resume_at.set(None);
+        this.last_toggle.set(Some(std::time::Instant::now()));
+        this.resume_at.set(Some(0.0));
         this.is_playing.set(false);
         this.loading.set(false);
         this.error.set(None);
         this.position.set(0.0);
-        this.duration.set(0.0);
-        this.waveform.set(vec![]);
-        this.analysis.set(None);
+        self.persist_position();
+    }
+}
+
+#[cfg(test)]
+mod seek_tests {
+    use super::seek_target;
+
+    #[test]
+    fn seeking_by_a_step_stays_inside_the_track() {
+        assert_eq!(seek_target(10.0, 5.0, 40.0), Some(15.0));
+        assert_eq!(seek_target(10.0, -5.0, 40.0), Some(5.0));
+        assert_eq!(seek_target(2.0, -5.0, 40.0), Some(0.0));
+        assert_eq!(seek_target(37.0, 5.0, 40.0), Some(39.0));
+        // Already in the last second: not back, not on to the next Track.
+        assert_eq!(seek_target(39.5, 5.0, 40.0), None);
+        // Nothing loaded.
+        assert_eq!(seek_target(0.0, 5.0, 0.0), None);
     }
 }

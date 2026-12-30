@@ -14,7 +14,7 @@
  * covers it. Colours are hardcoded on purpose: build.rs derives the silver
  * skin from top-level rules like these. */
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; display: flex; gap: .375rem; height: calc(var(--tab-h) + var(--safe-b)); padding: .375rem .5rem calc(.375rem + var(--safe-b)); background: linear-gradient(180deg, #1d1d1f, #121213); border-top: 1px solid #2c2c2f; box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 -10px 24px -12px rgba(0,0,0,.6); }
-.tabbar__tab { flex: 1 1 0%; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; font-family: var(--font-mono); font-size: .5625rem; line-height: 1; letter-spacing: .14em; text-transform: uppercase; color: #9b9ba1; background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; border-radius: .3rem !important; }
+.tabbar__tab { flex: 1 1 0%; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; font-family: var(--font-mono); font-size: .6875rem; line-height: 1; letter-spacing: .14em; text-transform: uppercase; color: #9b9ba1; background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; border-radius: .3rem !important; }
 .tabbar__tab:active { background: #121213; transform: translateY(1px); }
 .tabbar__tab--active { background: #efeff0; color: #0a0a0a; border-color: #efeff0; }
 .tabbar__tab--active:active { background: #d6d6d9; }
@@ -22,11 +22,25 @@
 /* Player-bar tags that are icons (shuffle, repeat, mute). */
 .tag-icon { position: relative; display: grid; place-items: center; }
 .tag-icon svg { width: 15px; height: 15px; }
-.tag-icon__one { position: absolute; right: .35rem; bottom: .25rem; font-size: .625rem; line-height: 1; font-weight: 700; }
+.tag-icon__one { position: absolute; right: .35rem; bottom: .25rem; font-size: .6875rem; line-height: 1; font-weight: 700; }
 .library__row-more { display: none; }
 .library__title-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.library__tools-toggle, .library__drawer-scrim { display: none; }
-@media (min-width: 960px) { .tabbar { display: none; } }
+.library__tools { display: none; }
+@media (min-width: 960px) {
+  .tabbar { display: none; }
+
+  /* Library tools: a button beside the title opens them as a menu. */
+  .library__header { position: relative; }
+  .library__heading { flex: 1; }
+  .library__tools-toggle svg { width: 14px; height: 14px; }
+  .library__drawer-scrim { position: fixed; inset: 0; z-index: 75; }
+  .library__tools--open { display: grid; gap: .25rem; position: absolute; top: 100%; right: 0; z-index: 80; width: 13rem; padding: .375rem; background: var(--surface); border: 1px solid var(--hairline); }
+  .library__tools--open .library__tool-btn { width: 100%; min-height: 2.25rem; justify-content: flex-start; gap: .625rem; }
+
+  /* Track rows end in the heart and the length, so both line up; the hover buttons open up to their left. */
+  .library__row-fav { order: 1; }
+  .library__row-time { order: 2; min-width: 2.75rem; text-align: right; }
+}
 
 @media (max-width: 959.98px) {
   /* Chrome heights, defined once: tab bar, plus the mini player when a Track is loaded. */
@@ -67,15 +81,20 @@
   .player-bar--open .player-bar__display { flex: 0 0 auto; align-self: stretch; width: auto; padding: .5rem .75rem; }
   .player-bar--open .player-bar__display .dev-chip { display: inline-block; }
   .player-bar--open .player-bar__display .dev-display__lyric { display: block; }
-  .player-bar--open .player-bar__tags .tag-icon svg { width: 18px; height: 18px; }
+  .player-bar--open .player-bar__tags .tag-icon > svg { width: 18px; height: 18px; }
   .player-bar--open .player-bar__seek { display: flex; }
   /* One-handed: the controls sink to the bottom, in thumb reach. Transport last (and tallest, with a wide play/pause), the waveform and tag keys just above it. */
   .player-bar--open .player-bar__tags { order: 3; margin-top: auto; }
   .player-bar--open .player-bar__seek { order: 4; flex: 0 0 auto; }
   .player-bar--open .player-bar__keys { order: 5; display: grid; width: 100%; grid-template-columns: 1fr 1.8fr 1fr 1fr; gap: .3rem; height: 4.25rem; }
   .player-bar--open .player-bar__keys .dev-key { display: grid; }
-  .player-bar--open .player-bar__tags { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+  .player-bar--open .player-bar__tags { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; }
+  .player-bar--open .player-bar__group { grid-template-rows: auto; grid-auto-columns: 1fr; gap: .5rem; }
+  .player-bar--open .player-bar__group + .player-bar__group { margin-left: 0; padding-left: 0; border-left: 0; }
   .player-bar--open .dev-tag { min-height: 2.75rem; }
+  .player-bar--open .player-bar__group > .dev-tag, .player-bar--open .player-bar__group > div > .dev-tag { min-height: 3.25rem; gap: .3rem; }
+  .player-bar--open .player-bar__group > .dev-tag > svg, .player-bar--open .player-bar__group > div > .dev-tag > svg { width: 18px; height: 18px; }
+  .player-bar--open .player-bar__group .tag-label { display: block; }
   .player-bar--open .player-bar__expand { position: absolute; top: calc(.25rem + var(--safe-t)); right: .5rem; }
   /* The Info modal opens next to the bar in the DOM; keep it above the open sheet. */
   .player-bar--open ~ .modal-scrim { z-index: 90; padding-bottom: 0; }
@@ -85,6 +104,8 @@
   .queue-panel { max-height: 70dvh; }
   .lyrics-panel { height: 70dvh; }
   .player-bar__eq-panel .eq { width: 100%; max-width: none; max-height: 80dvh; overflow-y: auto; }
+  /* A finger-sized key to remove a band. */
+  :root.dark .eq-band__remove { width: 100%; height: 2.5rem; }
 
   /* Modals: bottom sheets, stopping short of the mini player. */
   .modal-scrim { align-items: flex-end; padding: 0; }
@@ -101,7 +122,9 @@
   .library__header { margin-bottom: 1rem; }
   .library__tool-btn { min-height: 2.5rem; }
   .library__filters { gap: .75rem; margin-bottom: 1.25rem; }
-  .library__search { margin-left: 0; width: 100%; min-height: 2.75rem; }
+  .library__find { margin-left: 0; width: 100%; }
+  .library__search { flex: 1; min-width: 0; width: 100%; min-height: 2.75rem; }
+  .library__sort .dropdown__button { min-height: 2.75rem; }
   .library__hero { flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
   .library__hero-img { width: 6rem; height: 6rem; }
   .library__hero-title { font-size: 1.5rem; }
@@ -120,8 +143,8 @@
 
   /* Library tools: a gear beside the title opens them as a bottom drawer. */
   .library__heading { flex: 1 1 100%; }
-  .library__tools-toggle { display: grid; place-items: center; flex-shrink: 0; width: 2.75rem; height: 2.75rem; margin-right: -.5rem; color: var(--color-zinc-400); }
-  .library__tools { display: none; }
+  .library__tools-toggle { display: grid; place-items: center; flex-shrink: 0; width: 2.75rem; height: 2.75rem; margin-right: -.5rem; background: none !important; border: 0 !important; box-shadow: none !important; }
+  .library__tools-word { display: none; }
   .library__drawer-scrim { display: block; position: fixed; inset: 0; z-index: 75; background: rgba(25,23,36,.45); }
   .library__tools--open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; position: fixed; left: 0; right: 0; bottom: 0; z-index: 80; max-height: 80dvh; overflow-y: auto; padding: 1.5rem 1rem calc(1rem + var(--safe-b)); background: var(--surface); border-top: 1px solid var(--hairline); }
   .library__tools--open::before { content: ""; grid-column: 1 / -1; justify-self: center; width: 2.5rem; height: .25rem; margin: -.75rem 0 .5rem; background: var(--hairline); }
@@ -157,8 +180,15 @@ html:has(.modal-scrim), html:has(.library__drawer-scrim), html:has(.player-bar--
 
 @media (max-width: 959.98px) {
   /* Queue rows on a phone: bigger keys to hit. */
-  .queue-panel__btn { width: 2.25rem; height: 2.25rem; }
+  .queue-panel__btn, .queue-panel__grip { width: 2.25rem; height: 2.25rem; }
   .queue-panel__row { padding: .4rem .35rem; gap: .35rem; }
+  /* Clear sits right beside Close: both a full thumb wide. */
+  .queue-panel__head .dev-tag { min-width: 2.75rem; }
+  /* Playlist rows: a tap on the row plays it, and the play button only shows on hover, so give its room to the title. */
+  .library__tracks[data-reorder] .library__row .library__row-play { display: none; }
+  .playlists__actions .btn-solid, .playlists__actions .library__tool-btn { height: 2.5rem; }
+  .song-info__btn { min-height: 2.5rem; }
+  .sc__label { font-size: 11px; }
 }
 
 @media (max-width: 959.98px) {
@@ -172,3 +202,18 @@ html:has(.modal-scrim), html:has(.library__drawer-scrim), html:has(.player-bar--
 /* (!important: the Now Playing rule that enlarges tag icons to 18px would otherwise blow the badge's plus up too) */
 .tag-icon .tag-icon__plus svg { width: 8px !important; height: 8px !important; stroke-width: 3; }
 .eq-toggle--busy { animation: tq-blink 1.2s ease-in-out infinite; }
+
+/* Now Playing on a phone held sideways: too low for one column, so the disc and title sit on the left and every key
+ * on the right. (The min-width keeps out an upright phone whose keyboard is up.) */
+@media (min-width: 34rem) and (max-width: 959.98px) and (max-height: 34rem) and (orientation: landscape) {
+  .player-bar--open .player-bar__row {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: 1fr auto auto; gap: .5rem 1.25rem;
+    padding: calc(.5rem + var(--safe-t)) calc(3.5rem + env(safe-area-inset-right, 0px)) calc(.5rem + var(--safe-b)) calc(1rem + env(safe-area-inset-left, 0px));
+  }
+  .player-bar--open .player-bar__disc { grid-area: 1 / 1 / 3 / 2; place-self: center; width: min(100%, 100dvh - 8rem); height: auto; aspect-ratio: 1; }
+  .player-bar--open .player-bar__display { grid-area: 3 / 1; align-self: center; }
+  .player-bar--open .player-bar__tags { grid-area: 1 / 2; margin: 0; justify-content: center; }
+  .player-bar--open .player-bar__seek { grid-area: 2 / 2; }
+  .player-bar--open .player-bar__keys { grid-area: 3 / 2; align-self: center; height: 3.75rem; }
+  .player-bar--open .player-bar__group > .dev-tag, .player-bar--open .player-bar__group > div > .dev-tag { min-height: 2.75rem; }
+}

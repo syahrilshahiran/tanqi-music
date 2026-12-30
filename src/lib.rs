@@ -95,7 +95,7 @@ pub fn init_backend() {
         }
     });
     // Lookup answers past their time are dropped at startup.
-    let _ = app::db().with(|c| db::cache_prune(c));
+    let _ = app::db().with(db::cache_prune);
 
     // Exposes playback over D-Bus so media keys, `playerctl`, and
     // the desktop's now-playing widget all work. Degrades to a

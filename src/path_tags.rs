@@ -3,18 +3,18 @@
 //! layout; real tags always win over these guesses.
 
 use crate::audio::LocalTrackTags;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use regex::Regex;
 use std::path::Path;
 
 /// "Siti Nurhaliza 1996-2014" -> "Siti Nurhaliza": a trailing year or year range.
-static TRAILING_YEARS: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"[\s\-_]*[\[(]?\d{4}(?:\s*-\s*\d{4})?[\])]?\s*$").unwrap());
+static TRAILING_YEARS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\s\-_]*[\[(]?\d{4}(?:\s*-\s*\d{4})?[\])]?\s*$").unwrap());
 /// "2014 - Fragmen" / "[2014] Fragmen" / "2014. Fragmen" -> year + "Fragmen".
-static LEADING_YEAR: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[\[(]?(\d{4})[\])]?\s*[-–._]?\s*(.+)$").unwrap());
+static LEADING_YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\[(]?(\d{4})[\])]?\s*[-–._]?\s*(.+)$").unwrap());
 /// "01 - Title" / "01. Title" / "01_Title" -> number + "Title". A bare space
 /// isn't a separator, so "21 Guns" keeps its name.
-static LEADING_NUMBER: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d{1,3})\s*[-._]\s*(.+)$").unwrap());
+static LEADING_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d{1,3})\s*[-._]\s*(.+)$").unwrap());
 
 fn clean_artist(dir: &str) -> Option<String> {
     let cleaned = TRAILING_YEARS.replace(dir, "").trim().to_string();

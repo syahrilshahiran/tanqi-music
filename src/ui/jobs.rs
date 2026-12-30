@@ -311,7 +311,7 @@ impl Jobs {
 enum Outcome {
     Done,
     Skipped,
-    Failed,
+    Failed(String),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -330,6 +330,20 @@ fn tally(done: usize, skipped: usize, failed: usize, cancelled: bool) -> String 
         bits.push(format!("{failed} failed"));
     }
     format!("{}{}", bits.join(", "), if cancelled { " (stopped early)" } else { "" })
+}
+
+/// "1 track", "24 tracks".
+pub fn count_tracks(n: usize) -> String {
+    format!("{n} track{}", if n == 1 { "" } else { "s" })
+}
+
+/// A batch in which everything failed did not work, and says why (the AI model isn't running, no
+/// connection); one that got anywhere counts as done, with its failures in the summary.
+fn batch_result(counts: Counts, first_error: Option<String>) -> Result<(), String> {
+    match first_error {
+        Some(e) if counts.done + counts.skipped == 0 => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// A job that runs `step` over every item in order. Owns the loop: the
@@ -355,6 +369,7 @@ where
         let (items, counts, title, step) = (items.clone(), counts.clone(), title.clone(), step.clone());
         async move {
             let mut tally = Counts::default();
+            let mut first_error = None;
             for (i, item) in items.into_iter().enumerate() {
                 // Checked between items: one already in flight can't be aborted.
                 if c.is_cancelled() {
@@ -365,12 +380,15 @@ where
                 match step(item).await {
                     Outcome::Done => tally.done += 1,
                     Outcome::Skipped => tally.skipped += 1,
-                    Outcome::Failed => tally.failed += 1,
+                    Outcome::Failed(e) => {
+                        tally.failed += 1;
+                        first_error.get_or_insert(e);
+                    }
                 }
                 c.report(Some((i + 1) as f64 / n as f64), Some(name));
             }
             *counts.borrow_mut() = tally;
-            Ok(())
+            batch_result(tally, first_error)
         }
     })
     .notify(move |cancelled| Some(summary(*for_notify.borrow(), cancelled)))
@@ -387,7 +405,7 @@ pub fn fetch_covers_job(albums: Vec<MissingCover>) -> JobSpec {
             match api::fetch_album_cover(a.artist, a.album, a.ids).await {
                 Ok(true) => Outcome::Done,
                 Ok(false) => Outcome::Skipped,
-                Err(_) => Outcome::Failed,
+                Err(e) => Outcome::Failed(e),
             }
         },
         |c, cancelled| {
@@ -417,7 +435,7 @@ pub fn fetch_artist_pictures_job(artists: Vec<String>) -> JobSpec {
             match api::fetch_artist_picture(name).await {
                 Ok(true) => Outcome::Done,
                 Ok(false) => Outcome::Skipped,
-                Err(_) => Outcome::Failed,
+                Err(e) => Outcome::Failed(e),
             }
         },
         |c, cancelled| {
@@ -439,14 +457,14 @@ pub fn bulk_audio_analysis_job(tracks: Vec<Track>) -> JobSpec {
     let n = tracks.len();
     batch_job(
         JobKind::Audio,
-        format!("Analyze audio · {n} tracks"),
+        format!("Analyze audio · {}", count_tracks(n)),
         tracks,
         |t| t.title.clone(),
         |t| async move {
             // force=false: anything already analyzed resolves from cache.
             match api::analyze_audio(t.id, t.title, t.artist, t.thumbnail_url, false).await {
                 Ok(_) => Outcome::Done,
-                Err(_) => Outcome::Failed,
+                Err(e) => Outcome::Failed(e),
             }
         },
         |c, cancelled| format!("Audio analysis: {}", tally(c.done, 0, c.failed, cancelled)),
@@ -477,7 +495,7 @@ pub fn bulk_lyrics_analysis_job(tracks: Vec<Track>) -> JobSpec {
     let n = tracks.len();
     batch_job(
         JobKind::Lyrics,
-        format!("Analyze lyrics · {n} tracks"),
+        format!("Analyze lyrics · {}", count_tracks(n)),
         tracks,
         |t| t.title.clone(),
         |t| async move {
@@ -489,7 +507,7 @@ pub fn bulk_lyrics_analysis_job(tracks: Vec<Track>) -> JobSpec {
             match step {
                 Ok(Some(_)) => Outcome::Done,
                 Ok(None) => Outcome::Skipped,
-                Err(_) => Outcome::Failed,
+                Err(e) => Outcome::Failed(e),
             }
         },
         |c, cancelled| format!("Lyrics analysis: {}", tally(c.done, c.skipped, c.failed, cancelled)),
@@ -538,6 +556,24 @@ pub fn deep_dive_job(track: LyricsTrack, lyrics: String, force: bool) -> JobSpec
     .notify(move |cancelled| (!cancelled).then(|| format!("Deep dive ready: {done_title}")))
 }
 
+/// The deep dive for a track whose lyrics are not at hand: looks them up first, and fails (saying so) when
+/// there are none.
+pub fn lyrics_analysis_job(track: TrackSummary) -> JobSpec {
+    let title = track.title.clone();
+    let track_id = track.id.clone();
+    let done_title = title.clone();
+    JobSpec::new(JobKind::DeepDive, format!("{title} · lyrics analysis"), move |c| {
+        let track = LyricsTrack::from(&track);
+        async move {
+            c.report(None, Some("Finding the lyrics and reading them with the AI model".to_string()));
+            let found = app_lib::with_analyzer(move |a| async move { a.analyze_track(app_lib::app::metadata(), &track, false).await }).await?;
+            found.map(|_| ()).ok_or_else(|| "no lyrics were found for this song.".to_string())
+        }
+    })
+    .opens(format!("lyrics:{track_id}"))
+    .notify(move |cancelled| (!cancelled).then(|| format!("Lyrics analysis ready: {done_title}")))
+}
+
 /// Waits (polling the queue) until the job `id` has finished or been
 /// cleared, and returns how it ended: `Ok` when it completed, else its error.
 /// Runs on the root scope so it outlives whatever asked.
@@ -553,5 +589,22 @@ pub async fn wait_for_job(jobs: Jobs, id: String) -> Result<(), String> {
             None => return Ok(()),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_fails_only_when_everything_in_it_did() {
+        let counts = |done, skipped, failed| Counts { done, skipped, failed };
+        let error = || Some("no connection".to_string());
+        assert_eq!(batch_result(counts(0, 0, 3), error()), Err("no connection".to_string()));
+        assert_eq!(batch_result(counts(1, 0, 2), error()), Ok(()));
+        assert_eq!(batch_result(counts(0, 1, 2), error()), Ok(()));
+        assert_eq!(batch_result(counts(0, 3, 0), None), Ok(()));
+        // Stopped before the first one.
+        assert_eq!(batch_result(counts(0, 0, 0), None), Ok(()));
     }
 }

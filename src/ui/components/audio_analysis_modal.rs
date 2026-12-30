@@ -2,6 +2,7 @@ use crate::ui::{
     api,
     components::{
         icons::{CloseIcon, PauseIcon, PlayIcon, PulseIcon},
+        modal::Modal,
         spectrum_chart::SpectrumChart,
     },
     jobs::{audio_analysis_job, use_jobs, wait_for_job},
@@ -49,10 +50,12 @@ fn band_label(hz: f32) -> String {
 /// "which band sticks out from the other two, and by how much." Thresholds
 /// are arbitrary starting points to tune once there's real usage to compare
 /// against.
-fn eq_summary(a: &AudioAnalysis) -> String {
+fn eq_summary(a: &AudioAnalysis, strength: f32) -> String {
     // An analysis with a stored spectrum is read against the reference; an older one by the heuristic below.
     match app_lib::audio::verdict(&a.spectrum_db) {
-        Some(v) => v.long,
+        // At 0% there is no EQ to describe.
+        Some(v) if strength <= 0.0 => v.reading(),
+        Some(v) => v.sentence(&a.eq_bands),
         None => legacy_eq_summary(a).to_string(),
     }
 }
@@ -340,242 +343,223 @@ pub fn AudioAnalysisModal(
         "Play"
     };
     rsx! {
-        // Focused on mount so Escape reaches `onkeydown` here; the click/key
-        // stopPropagation keeps this from also closing the modal it was
-        // opened from (SongInfoModal's own backdrop).
-        div {
-            class: "modal-scrim aam__scrim",
-            tabindex: "0",
-            onmounted: move |e| async move {
-                let _ = e.set_focus(true).await;
-            },
-            onkeydown: move |e| {
-                if e.key() == Key::Escape {
-                    e.stop_propagation();
-                    on_close.call(());
-                }
-            },
-            onclick: move |e| {
-                e.stop_propagation();
-                on_close.call(());
-            },
-            div {
-                class: "aam",
-                onclick: move |e| e.stop_propagation(),
-                div { class: "aam__head",
-                    div { class: "aam__head-text",
-                        p { class: "aam__eyebrow", "Audio Analysis" }
-                        p { class: "aam__title line-clamp-2",
-                            "{track.title} "
-                            span { class: "aam__artist", "· {track.artist}" }
-                        }
-                    }
-                    button {
-                        onclick: move |_| on_close.call(()),
-                        class: "aam__btn btn--icon",
-                        title: "Close",
-                        "aria-label": "Close",
-                        CloseIcon { size: 18 }
+        Modal {
+            class: "aam__scrim",
+            panel_class: "aam",
+            on_close,
+            div { class: "aam__head",
+                div { class: "aam__head-text",
+                    p { class: "aam__eyebrow", "Audio Analysis" }
+                    p { class: "aam__title line-clamp-2",
+                        "{track.title} "
+                        span { class: "aam__artist", "· {track.artist}" }
                     }
                 }
+                button {
+                    onclick: move |_| on_close.call(()),
+                    class: "aam__btn btn--icon",
+                    title: "Close",
+                    "aria-label": "Close",
+                    CloseIcon { size: 18 }
+                }
+            }
 
-                // Re-analyzing keeps the current result on show, dimmed, under the loading line.
-                div { class: if loading() && analysis_now.is_some() { "aam__body aam__body--busy" } else { "aam__body" },
-                    if let Some(e) = error() {
-                        div { class: "alert-error aam__error", "{e}" }
-                    }
+            // Re-analyzing keeps the current result on show, dimmed, under the loading line.
+            div { class: if loading() && analysis_now.is_some() { "aam__body aam__body--busy" } else { "aam__body" },
+                if let Some(e) = error() {
+                    div { class: "alert-error aam__error", "{e}" }
+                }
 
-                    if loading() {
-                        div { class: "aam__loading",
-                            span { if analysis_now.is_some() { "Re-analyzing - it starts when earlier jobs finish, and can take a minute or two" } else { "Analyzing audio - it starts when earlier jobs finish, and can take a minute or two" } }
-                            span { class: "dots aam__dots", "aria-hidden": "true",
-                                span {}
-                                span {}
-                                span {}
-                            }
+                if loading() {
+                    div { class: "aam__loading",
+                        span { if analysis_now.is_some() { "Re-analyzing - it starts when earlier jobs finish, and can take a minute or two" } else { "Analyzing audio - it starts when earlier jobs finish, and can take a minute or two" } }
+                        span { class: "dots aam__dots", "aria-hidden": "true",
+                            span {}
+                            span {}
+                            span {}
                         }
                     }
+                }
 
-                    if analysis_now.is_none() && !loading() && local_file_path.is_none() {
-                        div { class: "aam__intro",
-                            h3 { class: "section-label lyrics-modal__heading-label", "Audio analysis" }
-                            p { class: "lyrics-modal__vibe",
-                                "This listens to the track on your own machine and measures its loudness, tempo, key and frequency balance, then suggests an EQ to even it out. Nothing is uploaded."
-                            }
-                            p { class: "lyrics-modal__none",
-                                "It starts when earlier jobs finish and can take a minute or two. The result is saved, so it only needs to run once per track."
-                            }
-                            button {
-                                onclick: {
+                if analysis_now.is_none() && !loading() && local_file_path.is_none() {
+                    div { class: "aam__intro",
+                        h3 { class: "section-label lyrics-modal__heading-label", "Audio analysis" }
+                        p { class: "lyrics-modal__vibe",
+                            "This listens to the track on your own machine and measures its loudness, tempo, key and frequency balance, then suggests an EQ to even it out. Nothing is uploaded."
+                        }
+                        p { class: "lyrics-modal__none",
+                            "It starts when earlier jobs finish and can take a minute or two. The result is saved, so it only needs to run once per track."
+                        }
+                        button {
+                            onclick: {
+                                let run = run.clone();
+                                move |_| {
                                     let run = run.clone();
-                                    move |_| {
-                                        let run = run.clone();
-                                        spawn(async move { run(false).await });
-                                    }
-                                },
-                                class: "lyrics-modal__btn lyrics-modal__btn--wide lyrics-modal__run",
-                                "Run audio analysis"
-                            }
-                        }
-                    }
-
-                    if let Some(a) = &analysis_now {
-                        div { class: "aam__summary-row",
-                            p { class: "aam__summary", "{eq_summary(a)}" }
-                            span { class: "aam__chips",
-                                if let Some(key) = &a.key {
-                                    span {
-                                        title: "Detected musical key - only shown when detection was confident enough; key is markedly less reliable than tempo on weakly tonal or heavily percussive tracks",
-                                        class: "aam__chip",
-                                        "{key}"
-                                    }
+                                    spawn(async move { run(false).await });
                                 }
-                                if let Some(lufs) = a.loudness_lufs {
-                                    span {
-                                        title: "{loudness_title}",
-                                        class: "aam__chip aam__chip--num",
-                                        "{lufs:.1} LUFS"
-                                    }
-                                }
-                                if let Some(bpm) = a.bpm {
-                                    span {
-                                        title: "Estimated tempo via stratum-dsp's beat-tracking engine - validated at ~88% accuracy within ±2 BPM on real tracks",
-                                        class: "aam__chip aam__chip--num",
-                                        "{bpm.round() as i32} BPM"
-                                    }
-                                }
-                            }
-                        }
-
-                        if let Some(data) = chart.clone() {
-                            SpectrumChart { data, strength_pct: (strength * 100.0).round() as u32 }
-                        }
-
-                        div { class: "aam__section-row",
-                            p { class: "section-label", "Suggested EQ" }
-                        }
-                        if shown_bands.is_empty() || strength <= 0.0 {
-                            p { class: "aam__empty",
-                                if strength <= 0.0 && !shown_bands.is_empty() {
-                                    "The suggested EQ is switched off at 0% strength."
-                                } else {
-                                    "Nothing to suggest - this track sits within the usual range, so it needs no EQ."
-                                }
-                            }
-                        } else {
-                            div { class: "aam__sliders",
-                                EqSlider { label: "Preamp", value: shown_preamp, range: MAX_GAIN_DB }
-                                for (i, band) in shown_bands.iter().enumerate() {
-                                    EqSlider {
-                                        key: "{i}",
-                                        label: band_label(band.hz),
-                                        value: band.suggested_gain_db,
-                                        range: MAX_GAIN_DB,
-                                    }
-                                }
-                            }
-                        }
-
-
-                        if strength < 1.0 && !shown_bands.is_empty() {
-                            p { class: "aam__note aam__note--tight",
-                                "Shown and heard at {(strength * 100.0).round()}% strength - change it in the EQ panel or in Settings."
-                            }
-                        }
-                        p { class: "aam__note",
-                            "Compared with how music usually sounds: a band is suggested only where this track strays beyond the normal range, and only part of the way back. The reference was measured from a small library, so treat it as a hint and fine-tune by ear. A headphone correction you have chosen is applied on top and is not taken into account here."
-                        }
-
-                        div { class: "aam__listen",
-                            div { class: "aam__section-row",
-                                p { class: "section-label", "Listen" }
-                                button {
-                                    onclick: move |_| eq_enabled.set(!eq_enabled()),
-                                    title: if eq_enabled() { "Suggested EQ on - click to hear the song untouched" } else { "Suggested EQ off - click to apply it" },
-                                    "aria-pressed": "{eq_enabled()}",
-                                    class: "dev-tag aam__eqtag",
-                                    PulseIcon { size: 14 }
-                                    "Suggested EQ"
-                                }
-                            }
-
-                            if let Some(e) = audio_error() {
-                                div { class: "alert-error aam__error aam__error--small aam__error--listen", "{e}" }
-                            }
-
-                            div { class: "aam__player",
-                                button {
-                                    onclick: handle_play_pause,
-                                    disabled: audio_loading(),
-                                    title: "{play_label}",
-                                    "aria-label": "{play_label}",
-                                    class: if audio_loading() { "dev-key aam__play aam__play--busy" } else { "dev-key aam__play" },
-                                    if is_playing() {
-                                        PauseIcon { size: 18 }
-                                    } else {
-                                        PlayIcon { size: 18 }
-                                    }
-                                }
-                                span { class: "aam__time aam__time--elapsed",
-                                    "{format_seconds(current_time())}"
-                                }
-                                input {
-                                    r#type: "range",
-                                    min: "0",
-                                    max: "{dur}",
-                                    step: "0.1",
-                                    value: "{range_value}",
-                                    style: "--pct: {seek_pct}%",
-                                    onmousedown: move |_| seeking.set(true),
-                                    ontouchstart: move |_| seeking.set(true),
-                                    onkeydown: move |_| seeking.set(true),
-                                    oninput: move |e| {
-                                        if let Ok(t) = e.value().parse::<f64>() {
-                                            seeking.set(true);
-                                            current_time.set(t);
-                                        }
-                                    },
-                                    onchange: move |e| {
-                                        if let Ok(t) = e.value().parse::<f64>() {
-                                            commit_seek(t);
-                                        }
-                                    },
-                                    onmouseup: move |_| release_seek(),
-                                    ontouchend: move |_| release_seek(),
-                                    onkeyup: move |_| release_seek(),
-                                    disabled: dur == 0.0,
-                                    class: "aam__seek",
-                                }
-                                span { class: "aam__time",
-                                    "{format_seconds(dur)}"
-                                }
-                            }
+                            },
+                            class: "lyrics-modal__btn lyrics-modal__btn--wide lyrics-modal__run",
+                            "Run audio analysis"
                         }
                     }
                 }
 
                 if let Some(a) = &analysis_now {
-                    div { class: "aam__foot",
-                        span { class: "truncate",
-                            if local_file_path.is_some() {
-                                "Local file - not saved"
-                            } else {
-                                "{time_ago(&a.created_at)}"
+                    div { class: "aam__summary-row",
+                        p { class: "aam__summary", "{eq_summary(a, strength)}" }
+                        span { class: "aam__chips",
+                            if let Some(key) = &a.key {
+                                span {
+                                    title: "Detected musical key - only shown when detection was confident enough; key is markedly less reliable than tempo on weakly tonal or heavily percussive tracks",
+                                    class: "aam__chip",
+                                    "{key}"
+                                }
+                            }
+                            if let Some(lufs) = a.loudness_lufs {
+                                span {
+                                    title: "{loudness_title}",
+                                    class: "aam__chip aam__chip--num",
+                                    "{lufs:.1} LUFS"
+                                }
+                            }
+                            if let Some(bpm) = a.bpm {
+                                span {
+                                    title: "Estimated tempo via stratum-dsp's beat-tracking engine - validated at ~88% accuracy within ±2 BPM on real tracks",
+                                    class: "aam__chip aam__chip--num",
+                                    "{bpm.round() as i32} BPM"
+                                }
                             }
                         }
-                        if local_file_path.is_none() {
+                    }
+
+                    if let Some(data) = chart.clone() {
+                        SpectrumChart { data, strength_pct: (strength * 100.0).round() as u32 }
+                    }
+
+                    div { class: "aam__section-row",
+                        p { class: "section-label", "Suggested EQ" }
+                    }
+                    if shown_bands.is_empty() || strength <= 0.0 {
+                        p { class: "aam__empty",
+                            if strength <= 0.0 && !shown_bands.is_empty() {
+                                "The suggested EQ is switched off at 0% strength."
+                            } else {
+                                "Nothing to suggest for this track."
+                            }
+                        }
+                    } else {
+                        div { class: "aam__sliders",
+                            EqSlider { label: "Preamp", value: shown_preamp, range: MAX_GAIN_DB }
+                            for (i, band) in shown_bands.iter().enumerate() {
+                                EqSlider {
+                                    key: "{i}",
+                                    label: band_label(band.hz),
+                                    value: band.suggested_gain_db,
+                                    range: MAX_GAIN_DB,
+                                }
+                            }
+                        }
+                    }
+
+
+                    if strength < 1.0 && !shown_bands.is_empty() {
+                        p { class: "aam__note aam__note--tight",
+                            "Shown and heard at {(strength * 100.0).round()}% strength - change it in the EQ panel or in Settings."
+                        }
+                    }
+                    p { class: "aam__note",
+                        "Compared with how music usually sounds: a band is suggested only where this track strays beyond the normal range, and only part of the way back. The reference was measured from a small library, so treat it as a hint and fine-tune by ear. A headphone correction you have chosen is applied on top and is not taken into account here."
+                    }
+
+                    div { class: "aam__listen",
+                        div { class: "aam__section-row",
+                            p { class: "section-label", "Listen" }
                             button {
-                                onclick: {
-                                    let run = run.clone();
-                                    move |_| {
-                                        let run = run.clone();
-                                        spawn(async move { run(true).await });
+                                onclick: move |_| eq_enabled.set(!eq_enabled()),
+                                title: if eq_enabled() { "Suggested EQ on - click to hear the song untouched" } else { "Suggested EQ off - click to apply it" },
+                                "aria-pressed": "{eq_enabled()}",
+                                class: "dev-tag aam__eqtag",
+                                PulseIcon { size: 14 }
+                                "Suggested EQ"
+                            }
+                        }
+
+                        if let Some(e) = audio_error() {
+                            div { class: "alert-error aam__error aam__error--small aam__error--listen", "{e}" }
+                        }
+
+                        div { class: "aam__player",
+                            button {
+                                onclick: handle_play_pause,
+                                disabled: audio_loading(),
+                                title: "{play_label}",
+                                "aria-label": "{play_label}",
+                                class: if audio_loading() { "dev-key aam__play aam__play--busy" } else { "dev-key aam__play" },
+                                if is_playing() {
+                                    PauseIcon { size: 18 }
+                                } else {
+                                    PlayIcon { size: 18 }
+                                }
+                            }
+                            span { class: "aam__time aam__time--elapsed",
+                                "{format_seconds(current_time())}"
+                            }
+                            input {
+                                r#type: "range",
+                                min: "0",
+                                max: "{dur}",
+                                step: "0.1",
+                                value: "{range_value}",
+                                style: "--pct: {seek_pct}%",
+                                onmousedown: move |_| seeking.set(true),
+                                ontouchstart: move |_| seeking.set(true),
+                                onkeydown: move |_| seeking.set(true),
+                                oninput: move |e| {
+                                    if let Ok(t) = e.value().parse::<f64>() {
+                                        seeking.set(true);
+                                        current_time.set(t);
                                     }
                                 },
-                                disabled: loading(),
-                                class: "aam__btn",
-                                "Re-analyze"
+                                onchange: move |e| {
+                                    if let Ok(t) = e.value().parse::<f64>() {
+                                        commit_seek(t);
+                                    }
+                                },
+                                onmouseup: move |_| release_seek(),
+                                ontouchend: move |_| release_seek(),
+                                onkeyup: move |_| release_seek(),
+                                disabled: dur == 0.0,
+                                class: "aam__seek",
                             }
+                            span { class: "aam__time",
+                                "{format_seconds(dur)}"
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(a) = &analysis_now {
+                div { class: "aam__foot",
+                    span { class: "truncate",
+                        if local_file_path.is_some() {
+                            "Local file - not saved"
+                        } else {
+                            "{time_ago(&a.created_at)}"
+                        }
+                    }
+                    if local_file_path.is_none() {
+                        button {
+                            onclick: {
+                                let run = run.clone();
+                                move |_| {
+                                    let run = run.clone();
+                                    spawn(async move { run(true).await });
+                                }
+                            },
+                            disabled: loading(),
+                            class: "aam__btn",
+                            "Re-analyze"
                         }
                     }
                 }

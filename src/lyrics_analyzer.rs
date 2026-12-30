@@ -158,7 +158,7 @@ impl<H: Http> LyricsAnalyzer<H> {
     }
 
     fn settings(&self) -> Result<crate::models::AppSettings, String> {
-        Ok(self.db.with(|c| db::get_settings(c))?)
+        Ok(self.db.with(db::get_settings)?)
     }
 
     /// The settings and the provider config made from them, with the API key from the keychain (read off

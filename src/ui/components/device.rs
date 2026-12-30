@@ -16,42 +16,6 @@ pub fn rim_ticks() -> Vec<(f32, f32, f32, f32)> {
         .collect()
 }
 
-/// The master volume fader: two slim vertical grooves with a hairline cursor
-/// across both, driving (and reflecting) the player's volume. Muting parks it
-/// at zero. Sized by `--fw` / `--fh` on itself or an ancestor.
-#[component]
-pub fn VolumeFader() -> Element {
-    let player = use_player();
-    let (volume, muted) = ((player.volume)(), (player.muted)());
-    let level = if muted { 0.0 } else { volume };
-    let text = if muted { "Muted".to_string() } else { format!("Volume {}%", (volume * 100.0).round() as i32) };
-
-    rsx! {
-        div { class: "dev-fader", style: "--lvl: {level}",
-            span { class: "dev-fader__groove dev-fader__groove--l" }
-            span { class: "dev-fader__groove dev-fader__groove--r" }
-            span { class: "dev-fader__cursor" }
-            input {
-                r#type: "range",
-                min: "0",
-                max: "1",
-                step: "0.01",
-                value: "{level}",
-                oninput: move |e| {
-                    if let Ok(v) = e.value().parse::<f32>() {
-                        player.set_volume(v);
-                    }
-                },
-                "aria-label": "Volume",
-                "aria-orientation": "vertical",
-                "aria-valuetext": "{text}",
-                title: "{text}",
-                class: "dev-fader__range",
-            }
-        }
-    }
-}
-
 /// How far the knob sweeps: from 7 o'clock (silent) round to 5 o'clock (full).
 const KNOB_START_DEG: f64 = -135.0;
 const KNOB_SWEEP_DEG: f64 = 270.0;
@@ -61,7 +25,7 @@ const KNOB_TICKS: usize = 21;
 /// The master volume as a rotary knob: turn it by dragging round it, with the
 /// wheel or the arrow keys. A pointer notch shows where it is, the ticks round
 /// it light up to the level and the cap's tooltip reads the volume out. Muting shows it
-/// at zero (the speaker button un-mutes), like the fader it replaced.
+/// at zero (the speaker button un-mutes).
 #[component]
 pub fn VolumeKnob() -> Element {
     let player = use_player();

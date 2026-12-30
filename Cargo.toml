@@ -1,6 +1,6 @@
 [package]
 name = "tanqi-music"
-version = "0.1.0"
+version = "0.2.0"
 description = "探奇 (tanqi) music - local-first music player with EQ analysis and lyrics"
 authors = ["syasha"]
 edition = "2021"
@@ -40,7 +40,6 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 # networking + feed parsing
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json"] }
 regex = "1"
-once_cell = "1"
 
 # async / time
 tokio = { version = "1", features = ["time", "rt-multi-thread", "macros", "fs", "sync"] }

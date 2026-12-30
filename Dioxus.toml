@@ -21,3 +21,18 @@ icon = [
     "icons/icon.icns",
     "icons/icon.ico",
 ]
+
+# What the .deb asks for: the libraries the program links to (built on Ubuntu 24.04, hence that libc), and
+# GStreamer's plugins, which WebKit plays the music with (libav for M4A).
+[bundle.deb]
+depends = [
+    "libc6 (>= 2.39)",
+    "libwebkit2gtk-4.1-0",
+    "libgtk-3-0t64 | libgtk-3-0",
+    "libxdo3",
+    "libssl3t64 | libssl3",
+    "libdbus-1-3",
+    "gstreamer1.0-plugins-base",
+    "gstreamer1.0-plugins-good",
+    "gstreamer1.0-libav",
+]

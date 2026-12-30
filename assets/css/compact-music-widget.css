@@ -70,18 +70,19 @@ html:has(.cmw), html:has(.cmw) body, html:has(.cmw) #main { background: transpar
 .cmw__seek .waveform__track { height: 1.5rem; min-width: 0; }
 /* the dark-theme rules in waveform.css out-rank a plain class, so each
  * override is repeated under `:root.dark` */
-.cmw__seek .waveform__time, :root.dark .cmw__seek .waveform__time { width: 2rem; font-family: var(--font-mono); font-size: .625rem; color: var(--dim); }
+.cmw__seek .waveform__time, :root.dark .cmw__seek .waveform__time { width: 2.25rem; font-family: var(--font-mono); font-size: .6875rem; color: var(--dim); }
 .cmw__seek .waveform__layer--unplayed, :root.dark .cmw__seek .waveform__layer--unplayed { color: #46464b; }
 .cmw__seek .waveform__layer--played, :root.dark .cmw__seek .waveform__layer--played { color: #f1f1f2; }
 .cmw__seek .waveform__flat, :root.dark .cmw__seek .waveform__flat { background: #46464b; }
 
-/* the deck: keys on the left, the volume fader on the right */
+/* the deck: keys on the left, the volume knob on the right */
 .cmw__deck { --fh: 4.5rem; --fw: 3.25rem; display: grid; grid-template-columns: minmax(0, 1fr) var(--fw); gap: .5rem; height: var(--fh); flex-shrink: 0; }
 .cmw__keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: .2rem; min-width: 0; }
 /* the EQ panel opens over the device */
 .cmw__scrim { padding: .75rem; background: rgba(0,0,0,.55); }
 .cmw__scrim .cmw__queue { position: static; margin: 0; width: 100%; max-width: none; max-height: 100%; }
-.cmw__scrim .eq { width: 100%; max-height: 100%; overflow-y: auto; }
+/* Not 100%: its wrapper has no height of its own to take that from. The rest stays free to press and close. */
+.cmw__scrim .eq { width: 100%; max-height: 90dvh; overflow-y: auto; }
 
 /* Lyrics: the line on the display, and a view that takes the platter's place. */
 .cmw__lyrics { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; min-height: 0; background: #000; border: 1px solid var(--line); border-radius: .5rem !important; font-family: var(--font-mono); overflow: hidden; }
@@ -91,7 +92,7 @@ html:has(.cmw), html:has(.cmw) body, html:has(.cmw) #main { background: transpar
  * is dim and sits at the bottom edge. The strip's height is fixed so the
  * layout never jumps from line to line. */
 .cmw__lyric-row { flex-shrink: 0; height: 3.6rem; display: flex; flex-direction: column; padding: .4rem .65rem; background: #000; border: 1px solid var(--line); border-radius: .4rem !important; box-shadow: inset 0 1px 6px rgba(0,0,0,.9); font-family: var(--font-mono); overflow: hidden; }
-.cmw__lyric { font-size: .625rem; line-height: .95rem; letter-spacing: .04em; text-transform: uppercase; color: #fff; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; animation: cmw-lyric-in .25s ease-out; }
+.cmw__lyric { font-size: .6875rem; line-height: .95rem; letter-spacing: .04em; text-transform: uppercase; color: #fff; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; animation: cmw-lyric-in .25s ease-out; }
 .cmw__lyric--next { display: block; margin-top: auto; color: #6a6a70; white-space: nowrap; text-overflow: ellipsis; animation: none; -webkit-line-clamp: unset; }
 .cmw__lyric:empty::before { content: "\00a0"; }
 @keyframes cmw-lyric-in { from { opacity: 0; } to { opacity: 1; } }

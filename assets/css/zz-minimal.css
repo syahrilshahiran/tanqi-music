@@ -2,8 +2,8 @@
  * rings, and a calm default for anything that kept an older rule. */
 
 *, *::before, *::after { border-radius: .25rem !important; }
-/* Focus rings only on fields; buttons show their own hover/active state, and a
- * ring left on a clicked tab or button just looks like a stray box. */
+/* Fields always ring. Buttons ring only while moving with Tab (`data-keys`, set in boot.js; rules at the
+ * end of this file): a ring left on a clicked tab or button just looks like a stray box. */
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-zinc-400); outline-offset: 2px; }
 button:focus, button:focus-visible { outline: none; }
 
@@ -30,8 +30,7 @@ input[type="text"], input[type="search"], input:not([type]), textarea {
 input::placeholder, textarea::placeholder { color: var(--color-zinc-400); }
 
 /* Floating panels and cards: hairline border, whisper-quiet shadow. */
-.song-info__panel, .aam, .lyrics-modal__panel, .eq, .onboarding__dialog, .artwork-modal__img, .analyzed-card,
-.job-queue-indicator, .toggle-row {
+.song-info__panel, .aam, .lyrics-modal__panel, .eq, .onboarding__dialog, .artwork-modal__img, .analyzed-card, .toggle-row {
   border-radius: 0;
 }
 .song-info__panel, .aam, .lyrics-modal__panel, .eq, .onboarding__dialog { background: var(--surface); border-color: var(--hairline); box-shadow: 0 8px 30px rgba(0,0,0,.06); }
@@ -55,7 +54,7 @@ input::placeholder, textarea::placeholder { color: var(--color-zinc-400); }
 }
 
 /* Room for the dropdown chevron where a component rule set its own padding. */
-select.settings__select, select.eq-page__sort { padding-right: 2rem; }
+select.eq-page__sort { padding-right: 2rem; }
 
 /* ---- Rose Pine accent (iris) ----
  * Primary fills and the active state of tabs, nav links and toggles. Written
@@ -115,18 +114,26 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 :root.dark .settings { max-width: 34rem; }
 :root.dark .settings__sections > .toggle-row, :root.dark .settings__sections > .data-row, :root.dark .settings__sections > div:not(.toggle-row):not(.data-row):not(.danger-zone) { padding: 1rem; border: 1px solid #2c2c2f; border-radius: .875rem !important; background: linear-gradient(180deg, #1d1d1f, #121213); box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 10px 20px -14px rgba(0,0,0,.6); }
 :root.dark .settings__sections > * + * { margin-top: .875rem; }
+/* With room for it, the cards sit two by two, each as wide as in the single column. A grid, not CSS columns: a card
+ * can never split, and an open dropdown is not cut at the end of a column. The danger zone runs across the bottom. */
+@media (min-width: 1100px) {
+  :root.dark .settings { max-width: 69rem; }
+  .settings__sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; }
+  :root.dark .settings__sections > * + * { margin-top: 0; }
+  .settings__status, .danger-zone { grid-column: 1 / -1; }
+  /* An odd last card takes the whole row rather than leaving a hole beside it. */
+  .settings__sections > :nth-child(odd):has(+ .settings__status) { grid-column: 1 / -1; }
+  .settings__sections .settings__hint, .danger-zone__hint { max-width: 70ch; }
+}
 :root.dark .toggle-row__label { font-family: var(--font-mono); font-size: .6875rem; font-weight: 400; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-100); margin-bottom: .25rem; }
-:root.dark .toggle-row__desc, :root.dark .settings__hint, :root.dark .data-row__note { color: var(--color-zinc-400); }
+:root.dark .toggle-row__desc, :root.dark .settings__hint { color: var(--color-zinc-400); }
 :root.dark .settings__label { margin-bottom: .375rem; color: var(--color-zinc-100); }
 :root.dark .settings__model { display: inline-block; padding: .35rem .6rem; margin-bottom: .75rem; background: #000; border: 1px solid var(--hairline); border-radius: .4rem !important; color: #fff; }
-:root.dark .settings__status { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; }
+:root.dark .settings__status { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; }
 
 /* Buttons are the same small tags as everywhere else. */
-:root.dark .settings__test, :root.dark .data-row__delete { padding: .4rem .65rem; font-family: var(--font-mono); font-size: .625rem; font-weight: 400; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-300); background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; }
+:root.dark .settings__test { padding: .4rem .65rem; font-family: var(--font-mono); font-size: .6875rem; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--color-zinc-300); background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; }
 :root.dark .settings__test:hover { color: #fff; background: linear-gradient(180deg, #262628, #1b1b1c); }
-:root.dark .data-row__delete:hover { color: #e98a96; background: linear-gradient(180deg, #262628, #1b1b1c); }
-:root.dark .data-row__delete--confirm, :root.dark .data-row__delete--confirm:hover { background: #7a2e3b; border-color: #7a2e3b; color: #fff; }
-:root.dark .settings__select { background-color: #000; border: 1px solid var(--hairline); border-radius: .4rem !important; color: #fff; font-size: .75rem; }
 
 /* The switch is a recessed groove with a light hairline handle, like the fader. */
 :root.dark .toggle { width: 2.75rem; height: 1.5rem; background: #060607; border: 1px solid #232326; border-radius: .75rem !important; box-shadow: inset 0 1px 3px rgba(0,0,0,.9); }
@@ -142,44 +149,40 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 :root.dark .analyzed-card { border: 1px solid #2c2c2f; border-radius: .75rem !important; background: linear-gradient(180deg, #1d1d1f, #121213); box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 8px 16px -12px rgba(0,0,0,.6); }
 :root.dark .analyzed-card:hover { border-color: #46464b; background: linear-gradient(180deg, #232325, #161617); }
 :root.dark .analyzed-card__thumb { border-radius: .4rem !important; box-shadow: 0 0 0 1px #2c2c2f; }
-:root.dark .analyzed-card__title { font-family: var(--font-mono); font-size: .75rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #fff; }
-:root.dark .analyzed-card__artist, :root.dark .analyzed-card__summary, :root.dark .analyzed-card__vibe { font-family: var(--font-mono); font-size: .6875rem; color: var(--color-zinc-300); }
-:root.dark .analyzed-card__time { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-500); }
+:root.dark .analyzed-card__title { font-family: var(--font-mono); font-size: .8125rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #fff; }
+:root.dark .analyzed-card__artist, :root.dark .analyzed-card__summary, :root.dark .analyzed-card__vibe { font-family: var(--font-mono); font-size: .75rem; color: var(--color-zinc-300); }
+:root.dark .analyzed-card__time { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-500); }
 
 :root.dark .btn-solid { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; }
 
 /* Background local-file analysis status, as tags. */
-:root.dark .local-analysis__pill, :root.dark .local-analysis__result, :root.dark .local-analysis__dismiss { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .12em; text-transform: uppercase; border-radius: .25rem !important; background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; color: var(--color-zinc-300); }
-:root.dark .local-analysis__result--ready { color: var(--color-emerald-300); border-color: var(--color-emerald-700); }
-:root.dark .local-analysis__result--error { color: var(--color-red-300); border-color: var(--color-red-800); }
 
 /* Library: the browser is a shelf of device parts. */
-:root.dark .library__tool-btn { padding: .4rem .65rem; font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-300); background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; }
+:root.dark .library__tool-btn { padding: .4rem .65rem; font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-300); background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; }
 :root.dark .library__tool-btn:hover { color: #fff; background: linear-gradient(180deg, #262628, #1b1b1c); }
 :root.dark .library__search { background: #000; border: 1px solid var(--hairline); border-radius: .4rem !important; color: #fff; }
 :root.dark .library__search:focus { border-color: var(--color-zinc-500); }
-:root.dark .library__folders { border: 1px solid #2c2c2f; border-radius: .75rem !important; background: linear-gradient(180deg, #1d1d1f, #121213); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
 :root.dark .library__empty-title, :root.dark .library__hero-title { font-family: var(--font-sans); font-weight: 300; letter-spacing: .01em; }
-:root.dark .library__import-ok { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .08em; }
+:root.dark .library__import-ok { font-family: var(--font-mono); font-size: .75rem; letter-spacing: .08em; }
 
 /* covers: rounded with a hairline, like the platter's hub */
 :root.dark .library__card-img, :root.dark .library__hero-img, :root.dark .library__album-thumb { border: 1px solid #2c2c2f; border-radius: .6rem !important; box-shadow: 0 8px 16px -12px rgba(0,0,0,.8); }
 :root.dark .library__card:hover .library__card-img { border-color: #5a5a60; box-shadow: 0 10px 20px -12px rgba(0,0,0,.9); }
-:root.dark .library__card-title { font-family: var(--font-mono); font-size: .75rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #fff; }
-:root.dark .library__card-sub { font-family: var(--font-mono); font-size: .6875rem; }
+:root.dark .library__card-title { font-family: var(--font-mono); font-size: .8125rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #fff; }
+:root.dark .library__card-sub { font-family: var(--font-mono); font-size: .75rem; }
 
 /* artist / album pages */
-:root.dark .library__back { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; }
+:root.dark .library__back { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; }
 :root.dark .library__album-link { font-family: var(--font-sans); font-size: 1.125rem; font-weight: 300; letter-spacing: .01em; }
-:root.dark .library__disc { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; }
+:root.dark .library__disc { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; }
 
 /* track rows: the playing one gets the display's white edge */
 :root.dark .library__row { border-bottom-color: #232326; border-radius: 0 !important; }
 :root.dark .library__row:hover { background: #17171a; }
 :root.dark .library__row--current { background: #1c1c1f; box-shadow: inset 2px 0 0 #f1f1f2; }
-:root.dark .library__row-title { font-family: var(--font-mono); font-size: .75rem; letter-spacing: .03em; text-transform: uppercase; }
+:root.dark .library__row-title { font-family: var(--font-mono); font-size: .8125rem; letter-spacing: .03em; text-transform: uppercase; }
 :root.dark .library__row--current .library__row-title { font-weight: 700; color: #fff; }
-:root.dark .library__row-sub { font-family: var(--font-mono); font-size: .6875rem; }
+:root.dark .library__row-sub { font-family: var(--font-mono); font-size: .75rem; }
 :root.dark .library__row-play { width: 2rem; height: 1.75rem; background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; border-radius: .3rem !important; color: #fff; }
 :root.dark .library__row-play:hover { background: linear-gradient(180deg, #2a2a2c, #1f1f21); }
 :root.dark .library__row-info:hover { color: #fff; }
@@ -188,29 +191,29 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 :root.dark .modal-scrim { background: rgba(0,0,0,.62); }
 :root.dark .song-info__panel, :root.dark .lyrics-modal__panel, :root.dark .aam, :root.dark .onboarding__dialog, :root.dark .jobq { border: 1px solid #2c2c2f; border-radius: .875rem !important; background: linear-gradient(180deg, #1d1d1f, #121213); box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 18px 36px -12px rgba(0,0,0,.75); overflow: hidden; }
 :root.dark .jobq { border-radius: .6rem !important; }
-:root.dark .song-info__header, :root.dark .song-info__footer, :root.dark .lyrics-modal__header, :root.dark .lyrics-modal__footer, :root.dark .aam__head, :root.dark .aam__foot, :root.dark .aam__listen, :root.dark .lyrics-modal__columns--split > * + *, :root.dark .jobq__list, :root.dark .jobq__foot, :root.dark .job-row { border-color: #2a2a2d; }
+:root.dark .song-info__header, :root.dark .lyrics-modal__header, :root.dark .lyrics-modal__footer, :root.dark .aam__head, :root.dark .aam__foot, :root.dark .aam__listen, :root.dark .lyrics-modal__columns--split > * + *, :root.dark .jobq__list, :root.dark .jobq__foot, :root.dark .job-row { border-color: #2a2a2d; }
 
 /* little caps labels */
-:root.dark .song-info__kicker, :root.dark .lyrics-modal__kicker, :root.dark .aam__eyebrow, :root.dark .lyrics-modal__ann-label, :root.dark .eq-slider__label, :root.dark .lyrics-modal__translate-bar { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-400); }
+:root.dark .song-info__kicker, :root.dark .lyrics-modal__kicker, :root.dark .aam__eyebrow, :root.dark .lyrics-modal__ann-label, :root.dark .eq-slider__label, :root.dark .lyrics-modal__translate-bar { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-400); }
 /* titles, like the display */
 :root.dark .song-info__title, :root.dark .lyrics-modal__title, :root.dark .aam__title, :root.dark .onboarding__title { font-family: var(--font-mono); font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: #fff; font-size: .8125rem; }
-:root.dark .lyrics-modal__artist, :root.dark .aam__artist { font-family: var(--font-mono); font-size: .6875rem; text-transform: none; font-weight: 400; letter-spacing: 0; }
+:root.dark .lyrics-modal__artist, :root.dark .aam__artist { font-family: var(--font-mono); font-size: .75rem; text-transform: none; font-weight: 400; letter-spacing: 0; }
 :root.dark .song-info__label, :root.dark .song-info__note, :root.dark .aam__note, :root.dark .aam__loading, :root.dark .lyrics-modal__none, :root.dark .lyrics-modal__loading { font-size: .75rem; }
 :root.dark .song-info__thumb { border-radius: .5rem !important; box-shadow: 0 0 0 1px #2c2c2f; }
 :root.dark .onboarding__lead { font-size: .8125rem; }
 
 /* buttons: the same keys */
-:root.dark .song-info__btn, :root.dark .song-info__footer-btn, :root.dark .lyrics-modal__btn, :root.dark .aam__btn, :root.dark .artwork-modal__size, :root.dark .artwork-modal__download, :root.dark .artwork-modal__close, :root.dark .jobq__foot-btn, :root.dark .onboarding__continue {
-  font-family: var(--font-mono); font-size: .625rem; font-weight: 400; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-200);
+:root.dark .song-info__btn, :root.dark .song-info__close, :root.dark .lyrics-modal__btn, :root.dark .aam__btn, :root.dark .jobq__foot-btn, :root.dark .onboarding__continue {
+  font-family: var(--font-mono); font-size: .6875rem; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--color-zinc-200);
   background: linear-gradient(180deg, #202022, #161617); border: 1px solid #2b2b2e; border-top-color: #3a3a3e; border-radius: .3rem !important;
 }
-:root.dark .song-info__btn:hover, :root.dark .song-info__footer-btn:hover, :root.dark .lyrics-modal__btn:hover, :root.dark .aam__btn:hover, :root.dark .artwork-modal__size:hover, :root.dark .artwork-modal__download:hover, :root.dark .artwork-modal__close:hover, :root.dark .jobq__foot-btn--neutral:hover, :root.dark .onboarding__continue:hover { color: #fff; background: linear-gradient(180deg, #262628, #1b1b1c); }
+:root.dark .song-info__btn:hover, :root.dark .song-info__close:hover, :root.dark .lyrics-modal__btn:hover, :root.dark .aam__btn:hover, :root.dark .jobq__foot-btn--neutral:hover, :root.dark .onboarding__continue:hover { color: #fff; background: linear-gradient(180deg, #262628, #1b1b1c); }
 :root.dark .jobq__foot-btn--danger:hover { color: #e98a96; background: linear-gradient(180deg, #262628, #1b1b1c); }
-:root.dark .artwork-modal__size--selected, :root.dark .artwork-modal__size--selected:hover, :root.dark .onboarding__continue { background: #f1f1f2; border-color: #f1f1f2; color: #0a0a0a; }
+:root.dark .onboarding__continue { background: #f1f1f2; border-color: #f1f1f2; color: #0a0a0a; }
 :root.dark .onboarding__continue:hover { background: #fff; color: #0a0a0a; }
 
 /* tags and chips */
-:root.dark .song-info__tag, :root.dark .lyrics-modal__tag, :root.dark .aam__chip { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .12em; text-transform: uppercase; color: var(--color-zinc-300); border: 1px solid #333337; border-radius: .25rem !important; }
+:root.dark .song-info__tag, :root.dark .lyrics-modal__tag, :root.dark .aam__chip { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .12em; text-transform: uppercase; color: var(--color-zinc-300); border: 1px solid #333337; border-radius: .25rem !important; }
 
 /* lyrics: annotation marks, tooltip, band readouts */
 :root.dark .lyrics-modal__mark { border-left-color: #2e2e32; }
@@ -235,7 +238,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 :root.dark .onboarding__title { font-family: var(--font-sans); font-size: 1.5rem; line-height: 1.2; font-weight: 300; letter-spacing: .01em; text-transform: none; margin-bottom: 0; }
 :root.dark .onboarding__lead { margin-bottom: .25rem; }
 :root.dark .onboarding__continue { padding: .75rem 1rem; font-weight: 500; }
-:root.dark .onboarding__skip { align-self: center; padding: .35rem .65rem; font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-400); }
+:root.dark .onboarding__skip { align-self: center; padding: .35rem .65rem; font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-400); }
 :root.dark .onboarding__skip:hover { color: #fff; }
 :root.dark .onboarding__tape { position: relative; height: 1.5rem; overflow: hidden; border-radius: .3rem !important; background: repeating-linear-gradient(90deg, #46464b 0 2px, transparent 2px 6px) center / 100% 40% no-repeat, #060607; box-shadow: inset 0 1px 3px rgba(0,0,0,.9), 0 0 0 1px #232326; opacity: .55; }
 :root.dark .onboarding__tape-head { position: absolute; top: 0; bottom: 0; left: 0; width: 28%; background: repeating-linear-gradient(90deg, #f1f1f2 0 2px, transparent 2px 6px) center / 100% 70% no-repeat; opacity: 0; }
@@ -246,29 +249,29 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 /* Job queue: a black display strip, rows as tape counters. */
 :root.dark .jobq__head { padding: .5rem .75rem; background: #000; border-bottom: 1px solid #2a2a2d; }
 :root.dark .jobq__head:hover { background: #0a0a0b; }
-:root.dark .jobq__summary { font-size: .625rem; font-weight: 700; color: #fff; letter-spacing: .14em; }
-:root.dark .jobq__running-label, :root.dark .jobq__chevron { font-size: .5625rem; color: var(--color-zinc-400); }
+:root.dark .jobq__summary { font-size: .6875rem; font-weight: 700; color: #fff; letter-spacing: .14em; }
+:root.dark .jobq__running-label, :root.dark .jobq__chevron { font-size: .6875rem; color: var(--color-zinc-400); }
 :root.dark .jobq__dot:not(.jobq__dot--done), :root.dark .job-row__dot { animation: tq-blink 1.2s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,255,255,.5); }
 @keyframes tq-blink { 50% { opacity: .25; } }
-:root.dark .jobq__foot-btn { font-size: .5625rem; }
+:root.dark .jobq__foot-btn { font-size: .6875rem; }
 :root.dark .job-row { padding: .625rem .75rem; }
-:root.dark .job-row__label { font-size: .625rem; color: #fff; }
-:root.dark .job-row__status { font-size: .5625rem; }
+:root.dark .job-row__label { font-size: .75rem; color: #fff; }
+:root.dark .job-row__status { font-size: .6875rem; }
 :root.dark .job-row__status--running { color: #fff; }
-:root.dark .job-row__detail, :root.dark .job-row__error { font-size: .5625rem; letter-spacing: .06em; }
+:root.dark .job-row__detail, :root.dark .job-row__error { font-size: .75rem; letter-spacing: .06em; }
 :root.dark .job-row__bar { height: .5rem; border-radius: .2rem !important; overflow: hidden; background: repeating-linear-gradient(90deg, #46464b 0 2px, transparent 2px 5px) center / 100% 60% no-repeat, #060607; box-shadow: inset 0 1px 2px rgba(0,0,0,.9), 0 0 0 1px #232326; }
 :root.dark .job-row__bar-fill { background: repeating-linear-gradient(90deg, #f1f1f2 0 2px, transparent 2px 5px) center / 100% 100% no-repeat; transition: width .3s; }
 
 /* Lyrics: a numbered readout - mono counter gutter, light text. */
 :root.dark .lyrics-modal__lyrics, :root.dark .lyrics-modal__analysis { padding: 1rem 1.25rem; font-weight: 300; }
 :root.dark .lyrics-modal__line { display: flex; align-items: baseline; gap: .75rem; line-height: 1.7; }
-:root.dark .lyrics-modal__num { flex-shrink: 0; width: 1.5rem; margin-right: 0; text-align: right; font-family: var(--font-mono); font-size: .625rem; letter-spacing: .06em; color: var(--color-zinc-600); }
+:root.dark .lyrics-modal__num { flex-shrink: 0; width: 1.5rem; margin-right: 0; text-align: right; font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .06em; color: var(--color-zinc-600); }
 :root.dark .lyrics-modal__mark:hover { background: #17171a; }
 :root.dark .lyrics-modal__mark--active .lyrics-modal__num { color: #fff; }
-:root.dark .lyrics-modal__footer span, :root.dark .lyrics-modal__footer { font-family: var(--font-mono); font-size: .5625rem; letter-spacing: .14em; text-transform: uppercase; }
+:root.dark .lyrics-modal__footer span, :root.dark .lyrics-modal__footer { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; }
 :root.dark .lyrics-modal__vibe { font-weight: 300; }
-:root.dark .lyrics-modal__heading-label { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-400); }
-:root.dark .lyrics-modal__loading, :root.dark .lyrics-modal__none { font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; }
+:root.dark .lyrics-modal__heading-label { font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; color: var(--color-zinc-400); }
+:root.dark .lyrics-modal__loading, :root.dark .lyrics-modal__none { font-family: var(--font-mono); font-size: .75rem; letter-spacing: .14em; text-transform: uppercase; }
 
 /* Lyrics: make the selected passage unmistakable - bright text on a lifted
  * panel with a thick white bar - and let the rest recede while one is picked. */
@@ -287,7 +290,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 
 /* Switches say ON / OFF, and "on" is a lit, filled switch: a dark knob on a
  * light track, versus the dark recessed groove when off. */
-:root.dark .toggle::after { content: "OFF"; position: absolute; right: .4rem; top: 50%; transform: translateY(-50%); font-family: var(--font-mono); font-size: .5rem; letter-spacing: .1em; color: #8d8d92; pointer-events: none; }
+:root.dark .toggle::after { content: "OFF"; position: absolute; right: .25rem; top: 50%; transform: translateY(-50%); font-family: var(--font-mono); font-size: .6875rem; letter-spacing: 0; color: #8d8d92; pointer-events: none; }
 :root.dark .toggle--on { background: #e8e8ea; border-color: #e8e8ea; }
 :root.dark .toggle--on::after { content: "ON"; left: .4rem; right: auto; color: #1c1c1f; font-weight: 700; }
 :root.dark .toggle--on .toggle__knob { background: #1c1c1f; box-shadow: none; }
@@ -299,15 +302,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 :root.dark .eq .eq__btn:active, :root.dark .eq .eq__add:active { background: #121213; transform: translateY(1px); }
 
 /* Band columns sit on the panel as a row of channel strips. */
-:root.dark .eq__bands { gap: .25rem; padding: .75rem .5rem .5rem; background: #0b0b0c; border: 1px solid #232326; border-radius: .5rem !important; box-shadow: inset 0 1px 4px rgba(0,0,0,.8); align-items: flex-start; }
-:root.dark .eq-band { width: 3rem; gap: .35rem; }
-:root.dark .eq-band:first-child { padding-right: .35rem; margin-right: .25rem; border-right: 1px solid #232326; width: 3.25rem; }
+:root.dark .eq__bands { padding: .75rem .5rem .5rem; background: #0b0b0c; border: 1px solid #232326; border-radius: .5rem !important; box-shadow: inset 0 1px 4px rgba(0,0,0,.8); align-items: start; }
+:root.dark .eq-band { gap: .35rem; }
+:root.dark .eq-band:first-child { border-right: 1px solid #232326; }
 
 /* The frequency is a little LCD, not a form field: no spinner arrows. */
-:root.dark .eq-band__freq { -moz-appearance: textfield; appearance: textfield; width: 100%; padding: .2rem 0; font-size: 10px; letter-spacing: .04em; text-align: center; color: #fff; background: #000; border: 1px solid #2a2a2d; border-radius: .25rem !important; }
+:root.dark .eq-band__freq { -moz-appearance: textfield; appearance: textfield; width: 100%; padding: .2rem 0; font-size: .6875rem; letter-spacing: 0; text-align: center; color: #fff; background: #000; border: 1px solid #2a2a2d; border-radius: .25rem !important; }
 :root.dark .eq-band__freq::-webkit-inner-spin-button, :root.dark .eq-band__freq::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 :root.dark .eq-band__freq:focus { outline: none; border-color: var(--color-zinc-400); }
-:root.dark .eq-band__pre-label { display: block; width: 100%; padding: .2rem 0; text-align: center; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+:root.dark .eq-band__pre-label { display: block; width: 100%; padding: .2rem 0; text-align: center; font-size: .6875rem; letter-spacing: .1em; text-transform: uppercase; }
 
 /* The fader: a deep groove, a centre (0 dB) tick, and a wide ribbed cap. */
 :root.dark .eq-band__track { position: relative; }
@@ -316,15 +319,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 :root.dark .eq input[type="range"]::-webkit-slider-thumb { width: 12px; height: 26px; margin-top: -10.5px; border: 1px solid #6a6a70; border-radius: 2px !important; background: linear-gradient(90deg, #f4f4f6 0 42%, #3a3a3e 42% 58%, #f4f4f6 58% 100%); box-shadow: 0 2px 4px rgba(0,0,0,.6); }
 :root.dark .eq input[type="range"]:hover::-webkit-slider-thumb, :root.dark .eq input[type="range"]:focus-visible::-webkit-slider-thumb { background: linear-gradient(90deg, #fff 0 42%, #e8e8ea 42% 58%, #fff 58% 100%); border-color: #9a9aa0; }
 
-:root.dark .eq-band__gain { font-size: 10px; letter-spacing: .06em; color: #fff; }
+:root.dark .eq-band__gain { font-size: .6875rem; letter-spacing: 0; color: #fff; }
 :root.dark .eq-band__remove { width: 1.25rem; height: 1.25rem; display: grid; place-items: center; border: 1px solid #2b2b2e; border-radius: .25rem !important; font-size: .8rem; }
 
-/* "+ Band": a key at the end of the row, not a dashed box. */
-:root.dark .eq .eq__add { align-self: center; width: 3rem; height: 3rem; margin: 0 0 0 .25rem; display: grid; place-items: center; text-align: center; border-style: solid; font-family: var(--font-mono); font-size: .5625rem; letter-spacing: .14em; line-height: 1.3; }
+/* "+ Band": a key in the last cell, not a dashed box. */
+:root.dark .eq .eq__add { height: 3rem; padding: 0; display: grid; place-items: center; text-align: center; border-style: solid; font-family: var(--font-mono); font-size: .6875rem; letter-spacing: 0; line-height: 1.3; }
 
 /* Headphone correction: a quieter second section. */
 :root.dark .eq__correction { margin-top: .85rem; padding-top: .85rem; border-top: 1px solid #2a2a2d; }
-:root.dark .eq__note { font-size: 10px; line-height: 1.5; margin-top: .6rem; }
+:root.dark .eq__note { font-size: .75rem; line-height: 1.5; margin-top: .6rem; }
 :root.dark .eq__toggle input[type="checkbox"] { width: 1rem; height: 1rem; accent-color: #f1f1f2; }
 
 /* Controls speak in the device's mono, so a search box or a select doesn't
@@ -448,6 +451,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 }
 .queue-panel__btn:hover:not(:disabled) { background: linear-gradient(180deg, #2c2c2f, #1d1d20); color: #fff; }
 .queue-panel__btn:active:not(:disabled) { transform: translateY(1px); }
+/* Dragging a row (assets/reorder.js): it lifts off, and the others slide to make room. */
+[data-reorder] > * { -webkit-user-select: none; user-select: none; }
+.queue-panel__grip { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; flex-shrink: 0; color: var(--color-zinc-500); cursor: grab; touch-action: none; }
+.queue-panel__row:hover .queue-panel__grip, .queue-panel__grip:focus-visible { color: #fff; }
+.library__row-grip { cursor: grab; touch-action: none; }
+[data-reorder][data-dragging] > * { transition: transform .15s ease; }
+:root.dark [data-reorder][data-dragging] > [data-lifted] { position: relative; z-index: 31; transition: none; background: #1d1d20; box-shadow: 0 6px 16px rgba(0,0,0,.6), 0 0 0 1px #3f3f43; }
+:root[data-reordering], :root[data-reordering] * { cursor: grabbing !important; }
+@media (prefers-reduced-motion: reduce) { [data-reorder][data-dragging] > * { transition: none; } }
 
 /* Icon-only buttons (Close and the like): a square key, whatever text-button class they also carry. */
 .btn--icon.btn--icon { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; flex-shrink: 0; line-height: 1; }
@@ -461,8 +473,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-colo
 .danger-zone__choice-name { display: block; font-size: .8125rem; }
 .danger-zone__choice-hint { display: block; margin: 0; }
 .danger-zone__row--stack .danger-zone__btn { align-self: flex-start; }
-.onboarding__extras-title { margin: 1rem 0 .4rem; font-family: var(--font-mono); font-size: .625rem; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.onboarding__extras-title { margin: 1rem 0 .4rem; font-family: var(--font-mono); font-size: .6875rem; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
 .onboarding__extra { display: flex; align-items: flex-start; gap: .6rem; margin-bottom: .6rem; cursor: pointer; text-align: left; }
 .onboarding__extra input { margin-top: .2rem; flex-shrink: 0; }
 .onboarding__extra-name { display: block; font-size: .8125rem; }
-.onboarding__extra-hint { display: block; font-size: .6875rem; color: var(--dim); }
+.onboarding__extra-hint { display: block; font-size: .75rem; color: var(--dim); }
+
+/* Moving with the keyboard: a ring on whatever has the focus. Inside lists that scroll it is drawn inwards, or the
+ * list's edge would cut it off. The faders' and the seek bar's
+ * real input is invisible, so what is drawn under it is ringed. */
+:root[data-keys] :is(button, a, summary, input[type="range"], input[type="checkbox"], [tabindex]:not(.modal-scrim > *)):focus,
+:root[data-keys] :is(.waveform__track):focus-within { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+:root[data-keys] :is(.queue-panel__list, .dropdown__menu, .add-to-playlist__menu, .jobq__list, .library__row, .lyrics-panel__list) :is(button, [data-row-main]):focus { outline-offset: -2px; }
+/* A window takes the focus itself when it opens (assets/keys.js); that needs no ring. */
+.modal-scrim > :focus { outline: none; }

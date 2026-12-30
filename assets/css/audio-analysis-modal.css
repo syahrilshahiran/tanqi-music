@@ -14,7 +14,6 @@
 .aam__btn:hover { background: var(--color-zinc-100); }
 :root.dark .aam__btn { border-color: var(--color-zinc-800); }
 :root.dark .aam__btn:hover { background: var(--color-zinc-800); }
-.aam__btn--play { width: 5rem; white-space: nowrap; padding: .375rem .5rem; }
 .aam__body { padding: 1rem; font-size: .875rem; line-height: 1.25rem; flex: 1 1 0%; min-height: 0; overflow-y: auto; }
 .aam__error { margin-bottom: 1rem; }
 .aam__error--small { font-size: .75rem; line-height: 1rem; letter-spacing: .01em; padding: .5rem; margin-bottom: 0; margin-top: .5rem; }
@@ -34,8 +33,6 @@
 :root.dark .aam__note { color: var(--color-zinc-400); }
 .aam__listen { padding-top: .75rem; border-top: 1px solid var(--color-zinc-200); }
 :root.dark .aam__listen { border-color: var(--color-zinc-800); }
-.aam__toggle { display: flex; align-items: center; gap: .375rem; font-size: .75rem; line-height: 1rem; letter-spacing: .01em; color: var(--color-zinc-600); user-select: none; cursor: pointer; }
-:root.dark .aam__toggle { color: var(--color-zinc-300); }
 .aam__player { display: flex; align-items: center; gap: .5rem; }
 .aam__time { font-size: .75rem; line-height: 1rem; letter-spacing: .01em; font-variant-numeric: tabular-nums; color: var(--color-zinc-500); flex-shrink: 0; width: 2.25rem; }
 :root.dark .aam__time { color: var(--color-zinc-400); }
@@ -47,7 +44,7 @@
 
 /* One EQ band readout: label, centre-zero bar, value. */
 .eq-slider { display: flex; flex-direction: column; align-items: center; gap: .375rem; flex: 1 1 0%; min-width: 0; }
-.eq-slider__label { font-size: 10px; letter-spacing: .01em; color: var(--color-zinc-500); white-space: nowrap; }
+.eq-slider__label { font-size: .6875rem; letter-spacing: .01em; color: var(--color-zinc-500); white-space: nowrap; }
 :root.dark .eq-slider__label { color: var(--color-zinc-400); }
 .eq-slider__track { position: relative; width: .375rem; height: 5rem; background: var(--color-zinc-100); flex-shrink: 0; }
 :root.dark .eq-slider__track { background: var(--color-zinc-800); }
@@ -58,7 +55,7 @@
 :root.dark .eq-slider__fill--boost { background: var(--color-emerald-500); }
 .eq-slider__fill--cut { background: var(--color-amber-600); }
 :root.dark .eq-slider__fill--cut { background: var(--color-amber-500); }
-.eq-slider__value { font-size: 10px; letter-spacing: .01em; font-variant-numeric: tabular-nums; color: var(--color-zinc-600); }
+.eq-slider__value { font-size: .6875rem; letter-spacing: .01em; font-variant-numeric: tabular-nums; color: var(--color-zinc-600); }
 :root.dark .eq-slider__value { color: var(--color-zinc-300); }
 
 /* Re-analyzing: the old result stays in view, dimmed and inert, under the loading line. */

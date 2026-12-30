@@ -10,6 +10,10 @@ pub struct ScanSummary {
     pub added: usize,
     pub updated: usize,
     pub removed: usize,
+    /// Tracks left as they were because their file couldn't be read: its subfolder was unreadable or empty
+    /// (an unmounted drive), or it held a web page instead of music (a failing network share).
+    #[serde(default)]
+    pub kept: usize,
     /// Audio files currently present across the scanned folders.
     pub total: usize,
 }

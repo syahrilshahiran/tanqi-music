@@ -2,7 +2,7 @@ use crate::models::{AppSettings, AudioAnalysis, HeadphoneProfile, LyricsAnalysis
 use crate::{audio, db};
 
 pub fn get_settings() -> Result<AppSettings, String> {
-    crate::app::db().read(|c| db::get_settings(c)).map_err(String::from)
+    crate::app::db().read(db::get_settings).map_err(String::from)
 }
 
 pub fn set_settings(settings: AppSettings) -> Result<(), String> {
@@ -13,12 +13,12 @@ pub fn set_settings(settings: AppSettings) -> Result<(), String> {
 /// notifications turned on.
 /// Whether the user has background-job notifications switched on (Settings).
 pub fn notifications_enabled() -> bool {
-    crate::app::db().read(|c| db::get_settings(c)).map(|s| s.notifications_enabled).unwrap_or(true)
+    crate::app::db().read(db::get_settings).map(|s| s.notifications_enabled).unwrap_or(true)
 }
 
 pub fn send_notification(title: String, body: String, target: Option<String>) -> Result<(), String> {
     let enabled = {
-        crate::app::db().read(|c| db::get_settings(c)).map(|s| s.notifications_enabled).unwrap_or(true)
+        crate::app::db().read(db::get_settings).map(|s| s.notifications_enabled).unwrap_or(true)
     };
     if !enabled {
         return Ok(());
@@ -27,7 +27,7 @@ pub fn send_notification(title: String, body: String, target: Option<String>) ->
 }
 
 pub fn list_favorites() -> Result<Vec<String>, String> {
-    crate::app::db().read(|c| db::list_favorite_ids(c)).map_err(String::from)
+    crate::app::db().read(db::list_favorite_ids).map_err(String::from)
 }
 
 pub fn set_favorite(track_id: String, favorite: bool) -> Result<(), String> {
@@ -38,7 +38,7 @@ pub fn set_favorite(track_id: String, favorite: bool) -> Result<(), String> {
 
 /// Saved artist pictures by artist key (see `library::group_key`).
 pub fn list_artist_pictures() -> Result<std::collections::HashMap<String, String>, String> {
-    crate::app::db().read(|c| db::list_artist_pictures(c)).map(|v| v.into_iter().collect()).map_err(String::from)
+    crate::app::db().read(db::list_artist_pictures).map(|v| v.into_iter().collect()).map_err(String::from)
 }
 
 /// Looks an artist's picture up on YouTube Music, saves it next to the
@@ -76,13 +76,13 @@ pub fn get_data_size() -> crate::models::DataSize {
     crate::models::DataSize {
         database_bytes: file("tanqi-music.db") + file("tanqi-music.db-wal") + file("tanqi-music.db-shm"),
         covers_bytes: dir_bytes(&dir.join("covers")),
-        cache_entries: crate::app::db().read(|c| db::cache_stats(c)).map(|(n, _)| n.max(0) as u64).unwrap_or(0),
+        cache_entries: crate::app::db().read(db::cache_stats).map(|(n, _)| n.max(0) as u64).unwrap_or(0),
     }
 }
 
 /// Forgets every remembered lookup answer; the next look-up asks again.
 pub fn clear_api_cache() -> Result<(), String> {
-    crate::app::db().with(|c| db::cache_clear(c)).map_err(String::from)
+    crate::app::db().with(db::cache_clear).map_err(String::from)
 }
 
 /// Deletes the chosen kinds of the app's own data (never the music files).
@@ -93,7 +93,7 @@ pub fn delete_data(parts: Vec<crate::models::DataPart>) -> Result<(), String> {
 // ---------- headphone profiles ----------
 
 pub fn list_headphone_profiles() -> Result<Vec<HeadphoneProfile>, String> {
-    crate::app::db().read(|c| db::list_headphone_profiles(c)).map_err(String::from)
+    crate::app::db().read(db::list_headphone_profiles).map_err(String::from)
 }
 
 pub fn save_headphone_profile(name: String, preset: String) -> Result<i64, String> {
@@ -109,7 +109,7 @@ pub fn delete_headphone_profile(id: i64) -> Result<(), String> {
 }
 
 pub fn get_active_headphone() -> Result<Option<i64>, String> {
-    crate::app::db().read(|c| db::get_active_headphone(c)).map_err(String::from)
+    crate::app::db().read(db::get_active_headphone).map_err(String::from)
 }
 
 pub fn set_active_headphone(id: Option<i64>) -> Result<(), String> {
@@ -119,7 +119,7 @@ pub fn set_active_headphone(id: Option<i64>) -> Result<(), String> {
 // ---------- playlists ----------
 
 pub fn list_playlists() -> Result<Vec<Playlist>, String> {
-    crate::app::db().read(|c| db::list_playlists(c)).map_err(String::from)
+    crate::app::db().read(db::list_playlists).map_err(String::from)
 }
 
 pub fn create_playlist(name: String, track_ids: Vec<String>) -> Result<i64, String> {
@@ -148,14 +148,14 @@ pub fn remove_from_playlist(id: i64, position: i64) -> Result<(), String> {
     crate::app::db().with(|c| db::remove_from_playlist(c, id, position)).map_err(String::from)
 }
 
-pub fn move_in_playlist(id: i64, position: i64, delta: i64) -> Result<(), String> {
-    crate::app::db().with(|c| db::move_in_playlist(c, id, position, delta)).map_err(String::from)
+pub fn move_in_playlist(id: i64, from: i64, to: i64) -> Result<(), String> {
+    crate::app::db().with(|c| db::move_in_playlist(c, id, from, to)).map_err(String::from)
 }
 
 
 /// Native file dialogs. Android has none (`rfd` doesn't build there), so the
-/// pickers answer "cancelled", except the folder picker, which offers the
-/// device's Music folder.
+/// folder picker answers "cancelled"; folders are chosen in the app's own
+/// browser there (see `list_subfolders`).
 #[cfg(not(target_os = "android"))]
 mod dialog {
     use std::path::PathBuf;
@@ -172,11 +172,8 @@ mod dialog {
 mod dialog {
     use std::path::PathBuf;
 
-    pub fn save_file(_name: String, _filter: (&'static str, &'static [&'static str])) -> Option<PathBuf> {
-        None
-    }
     pub fn pick_folder() -> Option<PathBuf> {
-        Some(PathBuf::from("/storage/emulated/0/Music"))
+        None
     }
 }
 
@@ -230,9 +227,10 @@ pub async fn list_subfolders(path: String) -> Result<FolderListing, String> {
 // ---------- artwork ----------
 
 /// Prompts the user with a native save dialog, then downloads the chosen
-/// artwork resolution to that path. `Ok(false)` means the user cancelled
+/// artwork resolution to that path, and answers the path. `Ok(None)` means the user cancelled
 /// the dialog, not a failure.
-pub async fn download_itunes_artwork(url: String, suggested_name: String) -> Result<bool, String> {
+#[cfg(not(target_os = "android"))]
+pub async fn download_itunes_artwork(url: String, suggested_name: String) -> Result<Option<String>, String> {
     let picked = tokio::task::spawn_blocking(move || {
         dialog::save_file(suggested_name, ("Image", &["jpg", "jpeg", "png"]))
     })
@@ -240,13 +238,23 @@ pub async fn download_itunes_artwork(url: String, suggested_name: String) -> Res
     .map_err(|e| e.to_string())?;
 
     let Some(path) = picked else {
-        return Ok(false);
+        return Ok(None);
     };
 
     let bytes = crate::app::metadata().download(&url).await?;
 
     std::fs::write(&path, &bytes).map_err(|e| format!("failed to write file: {e}"))?;
-    Ok(true)
+    Ok(Some(path.display().to_string()))
+}
+
+/// The same on Android, up to the point of saving: the file is left in the app's own storage, and the Kotlin
+/// side (`savePicture` in android/MainActivity.kt) copies it to the phone's pictures, which only it can do.
+#[cfg(target_os = "android")]
+pub async fn fetch_itunes_artwork(url: String) -> Result<std::path::PathBuf, String> {
+    let bytes = crate::app::metadata().download(&url).await?;
+    let path = crate::app::app_data_dir().join("artwork-to-save");
+    std::fs::write(&path, &bytes).map_err(|e| format!("failed to write file: {e}"))?;
+    Ok(path)
 }
 
 pub fn get_lyrics_analysis(track_id: String) -> Result<Option<LyricsAnalysis>, String> {
@@ -254,7 +262,7 @@ pub fn get_lyrics_analysis(track_id: String) -> Result<Option<LyricsAnalysis>, S
 }
 
 pub fn list_analyzed_lyrics() -> Result<Vec<LyricsAnalysis>, String> {
-    crate::app::db().read(|c| db::list_analyzed_lyrics(c)).map_err(String::from)
+    crate::app::db().read(db::list_analyzed_lyrics).map_err(String::from)
 }
 
 pub fn get_lyrics_translation(track_id: String) -> Result<Option<LyricsTranslation>, String> {
@@ -310,7 +318,7 @@ pub fn get_audio_analysis(track_id: String) -> Result<Option<AudioAnalysis>, Str
 /// behind the EQ page's browser.
 pub fn list_analyzed_audio() -> Result<Vec<AudioAnalysis>, String> {
     crate::app::db()
-        .read(|c| db::list_analyzed_audio(c))
+        .read(db::list_analyzed_audio)
         .map(|v| v.into_iter().map(audio::with_current_suggestion).collect())
         .map_err(String::from)
 }
