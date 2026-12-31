@@ -1,4 +1,5 @@
-use crate::http::Http;
+use crate::http::{Http, HttpError, Reply};
+use crate::metadata::Gate;
 use crate::models::MusicBrainzTrackInfo;
 use serde::Deserialize;
 
@@ -8,6 +9,12 @@ const BASE_URL: &str = "https://musicbrainz.org/ws/2";
 // confident match" rather than risking showing the wrong album/song's info.
 const MIN_MATCH_SCORE: i64 = 90;
 const MAX_TAGS: usize = 6;
+
+/// Every request goes through here: MusicBrainz allows one a second, and past that refuses all of them for a while.
+async fn get(http: &impl Http, gate: &Gate, path: &str, query: &[(&str, &str)]) -> Result<Reply, HttpError> {
+    gate.wait().await;
+    http.get(&format!("{BASE_URL}/{path}"), query).await
+}
 
 #[derive(Debug, Deserialize)]
 struct TagEntry {
@@ -72,10 +79,11 @@ struct RecordingResult {
 /// `Ok(None)` means no confidently-matching recording was found. `tags` is
 /// usually empty even on a good match - see `MusicBrainzTrackInfo`'s doc
 /// comment - that's expected, not a parsing bug.
-pub(crate) async fn lookup_track(http: &impl Http, title: &str, artist: &str) -> Result<Option<MusicBrainzTrackInfo>, String> {
+///
+/// The `bool` is false when the credits couldn't be asked for, so the answer isn't worth remembering.
+pub(crate) async fn lookup_track(http: &impl Http, gate: &Gate, title: &str, artist: &str) -> Result<(Option<MusicBrainzTrackInfo>, bool), String> {
     let query = field_scoped_query("recording", title, artist);
-    let resp = http
-        .get(&format!("{BASE_URL}/recording"), &[("query", &query), ("fmt", "json"), ("limit", "10")])
+    let resp = get(http, gate, "recording", &[("query", &query), ("fmt", "json"), ("limit", "10")])
         .await
         .map_err(|e| format!("couldn't reach MusicBrainz: {e}"))?;
 
@@ -88,24 +96,29 @@ pub(crate) async fn lookup_track(http: &impl Http, title: &str, artist: &str) ->
         .map_err(|e| format!("unexpected response from MusicBrainz: {e}"))?;
 
     let Some(best) = best_by_earliest_date(body.recordings, |r| r.score, |r| &r.first_release_date) else {
-        return Ok(None);
+        return Ok((None, true));
     };
     if best.score < MIN_MATCH_SCORE {
-        return Ok(None);
+        return Ok((None, true));
     }
 
     // Best-effort on top of best-effort: composer/lyricist credits live on
     // the recording's linked "work" entity, not the recording itself, so
     // this is a separate two-hop lookup (recording -> work -> its credits).
-    // Any failure along the way just yields no composers, same as an
-    // absent match elsewhere in this module - never fails the whole call.
-    let composers = lookup_composers(http, &best.id).await;
+    // A failure along the way just yields no composers this time - it
+    // never fails the whole call.
+    let composers = lookup_composers(http, gate, &best.id).await;
+    if let Err(e) = &composers {
+        log::warn!("couldn't look up the songwriters: {e}");
+    }
+    let complete = composers.is_ok();
 
-    Ok(Some(MusicBrainzTrackInfo {
+    let info = MusicBrainzTrackInfo {
         tags: top_tags(best.tags),
         first_release_date: best.first_release_date,
-        composers,
-    }))
+        composers: composers.unwrap_or_default(),
+    };
+    Ok((Some(info), complete))
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,41 +160,31 @@ const SONGWRITING_RELATION_TYPES: &[&str] = &["composer", "lyricist", "writer"];
 /// Composer/lyricist/writer credits for a recording, via its linked work -
 /// confirmed live that this is where MusicBrainz actually stores them
 /// (recording-level relations were empty even for well-documented hits).
-/// Returns an empty list rather than an error on any failure - this is
-/// enrichment on top of enrichment, never worth failing the caller over.
-async fn lookup_composers(http: &impl Http, recording_mbid: &str) -> Vec<String> {
-    async {
-        let resp = http
-            .get(&format!("{BASE_URL}/recording/{recording_mbid}"), &[("fmt", "json"), ("inc", "work-rels")])
-            .await
-            .ok()?;
-        if !resp.is_success() {
-            return None;
-        }
-        let body: RecordingRelationsResponse = resp.json().ok()?;
-        let work_id = body.relations.into_iter().find_map(|r| r.work.map(|w| w.id))?;
+/// An empty list means there are none on record.
+async fn lookup_composers(http: &impl Http, gate: &Gate, recording_mbid: &str) -> Result<Vec<String>, String> {
+    let recording: RecordingRelationsResponse =
+        fetch(http, gate, &format!("recording/{recording_mbid}"), "work-rels").await?;
+    let Some(work_id) = recording.relations.into_iter().find_map(|r| r.work.map(|w| w.id)) else {
+        return Ok(Vec::new());
+    };
+    let work: WorkRelationsResponse = fetch(http, gate, &format!("work/{work_id}"), "artist-rels").await?;
 
-        let resp = http
-            .get(&format!("{BASE_URL}/work/{work_id}"), &[("fmt", "json"), ("inc", "artist-rels")])
-            .await
-            .ok()?;
-        if !resp.is_success() {
-            return None;
-        }
-        let work: WorkRelationsResponse = resp.json().ok()?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(work
+        .relations
+        .into_iter()
+        .filter(|r| SONGWRITING_RELATION_TYPES.contains(&r.rel_type.as_str()))
+        .filter_map(|r| r.artist.map(|a| a.name))
+        .filter(|name| seen.insert(name.clone()))
+        .collect())
+}
 
-        let mut seen = std::collections::HashSet::new();
-        let names: Vec<String> = work
-            .relations
-            .into_iter()
-            .filter(|r| SONGWRITING_RELATION_TYPES.contains(&r.rel_type.as_str()))
-            .filter_map(|r| r.artist.map(|a| a.name))
-            .filter(|name| seen.insert(name.clone()))
-            .collect();
-        Some(names)
+async fn fetch<T: serde::de::DeserializeOwned>(http: &impl Http, gate: &Gate, path: &str, inc: &str) -> Result<T, String> {
+    let resp = get(http, gate, path, &[("fmt", "json"), ("inc", inc)]).await.map_err(|e| e.to_string())?;
+    if !resp.is_success() {
+        return Err(format!("MusicBrainz returned {}", resp.status));
     }
-    .await
-    .unwrap_or_default()
+    resp.json()
 }
 
 #[cfg(test)]
@@ -303,9 +306,10 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn looks_up_a_real_track_via_real_musicbrainz() {
-        let info = lookup_track(&crate::http::ReqwestHttp, "Bohemian Rhapsody", "Queen")
+        let info = lookup_track(&crate::http::ReqwestHttp, &Gate::new(std::time::Duration::from_secs(1)), "Bohemian Rhapsody", "Queen")
             .await
             .expect("lookup should succeed")
+            .0
             .expect("should find a confident match");
 
         assert!(info.first_release_date.is_some());

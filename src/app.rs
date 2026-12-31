@@ -59,11 +59,16 @@ pub fn mpris_events() -> &'static broadcast::Sender<MprisCommand> {
     MPRIS_EVENTS.get_or_init(|| broadcast::channel(64).0)
 }
 
-/// Goes up when the startup Scan changed the Library, which the page may have read before it was done.
+/// Goes up when a Scan or a removed Library folder may have changed the Library, and with it which Tracks the
+/// Favorites and Playlists refer to. Whatever shows those reads them again.
 /// A `watch`, so a change made before anyone looked is still there to be seen.
 pub fn library_changes() -> &'static watch::Sender<u32> {
     static CHANGES: OnceLock<watch::Sender<u32>> = OnceLock::new();
     CHANGES.get_or_init(|| watch::channel(0).0)
+}
+
+pub fn library_changed() {
+    library_changes().send_modify(|n| *n += 1);
 }
 
 /// Desktop notification via the system's notification service. Shown from a
@@ -133,4 +138,22 @@ pub fn app_data_dir() -> std::path::PathBuf {
     dirs::data_dir()
         .expect("could not resolve data dir")
         .join("com.tanqi.music")
+}
+
+/// Copies of the database (see `db::open_or_recover`). On Android they stay out of the phone's own backup, which
+/// already has the database and gives up on an app with more than 25 MB.
+pub fn backups_dir() -> std::path::PathBuf {
+    let dir = app_data_dir();
+    if cfg!(target_os = "android") { dir.with_file_name("no_backup").join("db") } else { dir.join("backups") }
+}
+
+static STARTUP_NOTICE: OnceLock<Option<&'static str>> = OnceLock::new();
+
+pub fn set_startup_notice(notice: Option<&'static str>) {
+    let _ = STARTUP_NOTICE.set(notice);
+}
+
+/// Something about this start the user should know.
+pub fn startup_notice() -> Option<&'static str> {
+    STARTUP_NOTICE.get().copied().flatten()
 }

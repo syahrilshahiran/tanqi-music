@@ -208,7 +208,9 @@ pub fn AudioAnalysisModal(
                     audio_loading.set(false);
                     pcmd("play", json!({"offset": 0}));
                 }
+                "duration" => duration.set(v["duration"].as_f64().unwrap_or(0.0)),
                 "error" => {
+                    is_playing.set(false);
                     audio_error.set(Some(v["message"].as_str().unwrap_or("playback failed").to_string()));
                     audio_loading.set(false);
                 }

@@ -70,7 +70,7 @@ pub fn CompactMusicWidget() -> Element {
     let has_track = track.is_some();
     let is_fav = track.as_ref().is_some_and(|t| favorites.contains(&t.id));
     let fav_id = track.as_ref().map(|t| t.id.clone());
-    let queue_len = (player.queue)().len();
+    let queue_len = player.queue.read().len();
 
     let position = (player.current_index)().map(|i| format!("{:02}", i + 1));
     let (title, artist, album, cover) = match &track {

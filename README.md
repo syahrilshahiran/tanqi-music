@@ -5,7 +5,7 @@
 <p align="center"><strong>A local-first music player that listens to your music for you: it measures each track, suggests an EQ, and reads the lyrics.<br/>One Rust app for the Linux desktop and Android.</strong></p>
 <p align="center"><em>探奇 (tanqi)</em>: to seek unusual scenery or places.</p>
 <div align="center">
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-1.85-orange?style=flat-square&logo=rust">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-1.89-orange?style=flat-square&logo=rust">
   <img alt="Dioxus" src="https://img.shields.io/badge/Dioxus-0.7-blueviolet?style=flat-square">
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-linux%20%7C%20android-informational?style=flat-square">
   <img alt="No account" src="https://img.shields.io/badge/accounts-none-brightgreen?style=flat-square">
@@ -48,7 +48,7 @@ Library, Now Playing and the EQ page, in each skin:
 ## Features
 
 - 🎧 **A player first**: plain and local out of the box. **Audio analysis and suggested EQ** and **AI lyrics analysis** are optional; you pick them during onboarding and can switch them in Settings. With analysis off, the EQ button is your saved **headphone correction**: name each earphone once, then switch between them.
-- 🎵 **Your files, your folders**: scans FLAC, MP3, M4A/AAC and WAV, groups the tags into artists, albums and tracks, and reads covers from the files.
+- 🎵 **Your files, your folders**: scans FLAC, MP3, M4A/AAC, Ogg Vorbis and WAV, groups the tags into artists, albums and tracks, and reads covers from the files.
 - 🎚️ **Measures every track**: bass, mid and treble, loudness (LUFS, true peak), tempo (BPM) and key. A chart compares the track with how music usually sounds, and the **suggested EQ** eases only what strays beyond that, scaled by a strength setting (70% by default) you can fine-tune. Playback is levelled by loudness.
 
   > **Treat these numbers as a hint, not a measurement.** BPM, key, loudness and above all the suggested EQ are estimates and can be wrong. They were tuned and checked **by ear, on in-ear monitors (IEMs), by one person**, with no calibrated microphone or reference, and the "usual range" comes from a small library. Your mileage may vary: on other gear or to other ears the suggestion can sound worse than no EQ, so fine-tune it, lower the strength, or switch it off.
@@ -95,7 +95,7 @@ Download a build from the [releases page](https://github.com/syahrilshahiran/tan
 
 ## Build it yourself
 
-Rust 1.85+ is needed and, on Debian or Ubuntu, `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libdbus-1-dev`.
+Rust 1.89+ is needed and, on Debian or Ubuntu, `libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libdbus-1-dev`.
 
 ```bash
 # Run on Linux
@@ -183,6 +183,10 @@ On Android, the phone's own backup may also copy the app's data (your library li
 
 Each service sees your IP address, like any website. Answers are remembered on your device for a while, so repeat lookups don't go out again.
 
+## Your data
+
+Everything Tanqi remembers is in one database in its data folder (`~/.local/share/com.tanqi.music` on Linux). It keeps the last three copies in `backups/` there, made weekly and before a new version first opens it. If the database is ever damaged, Tanqi starts from the newest good copy, tells you, and keeps the damaged file as `tanqi-music.db.damaged`. Deleting data in Settings deletes the copies too. Your music files are never changed.
+
 ## Docs
 
 | | |
@@ -190,7 +194,7 @@ Each service sees your IP address, like any website. Answers are remembered on y
 | [Glossary](GLOSSARY.md) | The words the app and code use |
 | [ADR 0001](docs/adr/0001-favorites-and-playlists-refer-to-tracks-by-id.md), [ADR 0002](docs/adr/0002-suggested-eq-is-derived-from-the-stored-spectrum.md) | Architecture decisions |
 
-The code is a library (`src/lib.rs`: database, scanner, audio analysis, AI and lyrics clients) with a Dioxus UI on top (`src/ui/`, styles in `assets/css/`). `cargo test` runs the tests.
+The code is a library (`src/lib.rs`: database, scanner, audio analysis, AI and lyrics clients) with a Dioxus UI on top (`src/ui/`, styles in `assets/css/`). `cargo test` runs the tests, including the playback engine's if you have [Node](https://nodejs.org).
 
 ## Licence
 

@@ -10,7 +10,9 @@
 mod decode;
 mod eq;
 mod loudness;
+mod mp4;
 mod spectrum;
+pub mod stream;
 mod tags;
 mod tempo;
 #[cfg(test)]

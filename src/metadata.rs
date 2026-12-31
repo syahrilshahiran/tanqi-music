@@ -22,6 +22,9 @@ use tokio::time::Instant;
 /// info lookups are not throttled.
 const COVER_LOOKUP_GAP: Duration = Duration::from_secs(3);
 
+/// MusicBrainz' limit for one client, with a little to spare.
+const MUSICBRAINZ_GAP: Duration = Duration::from_millis(1100);
+
 const DAY: i64 = 86_400;
 
 /// How long a lookup answer is trusted. What a lookup finds (a track's genre,
@@ -51,17 +54,17 @@ fn lookup_key(title: &str, artist: &str) -> String {
 
 /// Lets one caller through per `gap`. Callers queue; the first after an idle
 /// period goes straight away.
-struct Gate {
+pub(crate) struct Gate {
     gap: Duration,
     next: tokio::sync::Mutex<Instant>,
 }
 
 impl Gate {
-    fn new(gap: Duration) -> Self {
+    pub(crate) fn new(gap: Duration) -> Self {
         Gate { gap, next: tokio::sync::Mutex::new(Instant::now()) }
     }
 
-    async fn wait(&self) {
+    pub(crate) async fn wait(&self) {
         let mut next = self.next.lock().await;
         tokio::time::sleep_until(*next).await;
         *next = Instant::now() + self.gap;
@@ -71,6 +74,7 @@ impl Gate {
 pub struct Metadata<H: Http> {
     http: H,
     cover_gate: Gate,
+    musicbrainz_gate: Gate,
     /// The app database, when attached, holds remembered answers across runs.
     cache_db: Option<crate::db::Db>,
     /// Remembered answers when there is no database (tests), as (json, expires_at).
@@ -79,7 +83,7 @@ pub struct Metadata<H: Http> {
 
 impl<H: Http> Metadata<H> {
     pub fn new(http: H) -> Self {
-        Metadata { http, cover_gate: Gate::new(COVER_LOOKUP_GAP), cache_db: None, cache_mem: Default::default() }
+        Metadata { http, cover_gate: Gate::new(COVER_LOOKUP_GAP), musicbrainz_gate: Gate::new(MUSICBRAINZ_GAP), cache_db: None, cache_mem: Default::default() }
     }
 
     /// Remembers answers in `db`, so they outlive this run.
@@ -113,8 +117,8 @@ impl<H: Http> Metadata<H> {
 
     /// `fetch`'s answer, or the remembered one if it is still fresh. `ttl_for`
     /// says how long to keep a new answer (it can depend on whether anything
-    /// was found). An error is passed on and nothing is remembered.
-    async fn cached<T, F>(&self, key: String, ttl_for: fn(&T) -> i64, fetch: F) -> Result<T, String>
+    /// was found; 0 is not at all). An error is passed on and nothing is remembered.
+    async fn cached<T, F>(&self, key: String, ttl_for: impl Fn(&T) -> i64, fetch: F) -> Result<T, String>
     where
         T: Serialize + DeserializeOwned,
         F: Future<Output = Result<T, String>>,
@@ -123,8 +127,9 @@ impl<H: Http> Metadata<H> {
             return Ok(hit);
         }
         let fresh = fetch.await?;
-        if let Ok(json) = serde_json::to_string(&fresh) {
-            self.cache_write(&key, &json, ttl_for(&fresh));
+        let ttl = ttl_for(&fresh);
+        if let (Ok(json), true) = (serde_json::to_string(&fresh), ttl > 0) {
+            self.cache_write(&key, &json, ttl);
         }
         Ok(fresh)
     }
@@ -132,15 +137,25 @@ impl<H: Http> Metadata<H> {
     #[cfg(test)]
     pub fn with_cover_gap(mut self, gap: Duration) -> Self {
         self.cover_gate = Gate::new(gap);
+        self.musicbrainz_gate = Gate::new(gap);
         self
     }
 
     /// `Ok(None)` from any lookup means no confident match, not a failure.
     pub async fn musicbrainz_track_info(&self, title: &str, artist: &str) -> Result<Option<MusicBrainzTrackInfo>, String> {
+        let complete = std::sync::atomic::AtomicBool::new(true);
         self.cached(
             format!("musicbrainz:{}", lookup_key(title, artist)),
-            |r: &Option<MusicBrainzTrackInfo>| if r.is_some() { ttl::INFO_FOUND } else { ttl::INFO_MISSING },
-            musicbrainz::lookup_track(&self.http, title, artist),
+            |r: &Option<MusicBrainzTrackInfo>| match r {
+                _ if !complete.load(std::sync::atomic::Ordering::Relaxed) => 0,
+                Some(_) => ttl::INFO_FOUND,
+                None => ttl::INFO_MISSING,
+            },
+            async {
+                let (info, whole) = musicbrainz::lookup_track(&self.http, &self.musicbrainz_gate, title, artist).await?;
+                complete.store(whole, std::sync::atomic::Ordering::Relaxed);
+                Ok(info)
+            },
         )
         .await
     }
@@ -373,8 +388,28 @@ mod tests {
         let http = FakeHttp::default()
             .json("/recording?query", json!({"recordings": [{"id": "r", "score": 100, "first-release-date": "2000"}]}))
             .status("/recording/r", 503);
-        let info = metadata(http).musicbrainz_track_info("Song", "Band").await.unwrap().unwrap();
+        let m = metadata(http);
+        let info = m.musicbrainz_track_info("Song", "Band").await.unwrap().unwrap();
         assert!(info.composers.is_empty());
+        // Not remembered without them: the next time asks again.
+        m.musicbrainz_track_info("Song", "Band").await.unwrap();
+        assert_eq!(m.http.requests().len(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn musicbrainz_is_asked_at_most_once_a_second() {
+        let http = FakeHttp::default()
+            .json("/recording?query", json!({"recordings": [{"id": "r", "score": 100}]}))
+            .json("/recording/r", json!({"relations": [{"work": {"id": "w"}}]}))
+            .json("/work/w", json!({"relations": []}));
+        let m = Metadata::new(http);
+        let start = Instant::now();
+        m.musicbrainz_track_info("Song", "Band").await.unwrap();
+        assert_eq!(m.http.requests().len(), 3);
+        assert!(start.elapsed() >= 2 * MUSICBRAINZ_GAP);
+        // Everything was answered, so it is remembered.
+        m.musicbrainz_track_info("Song", "Band").await.unwrap();
+        assert_eq!(m.http.requests().len(), 3);
     }
 
     #[tokio::test]

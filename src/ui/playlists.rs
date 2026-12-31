@@ -13,7 +13,16 @@ pub struct Playlists(Signal<Vec<Playlist>>);
 pub fn use_playlists_provider() -> Playlists {
     let list = use_context_provider(|| Signal::new(Vec::<Playlist>::new()));
     let playlists = Playlists(list);
-    use_future(move || async move { playlists.reload().await });
+    use_future(move || async move {
+        // A Scan can find a listed file at a new path.
+        let mut changes = app_lib::app::library_changes().subscribe();
+        loop {
+            playlists.reload().await;
+            if changes.changed().await.is_err() {
+                break;
+            }
+        }
+    });
     playlists
 }
 

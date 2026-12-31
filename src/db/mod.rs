@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+mod backup;
 mod migrations;
 mod settings;
 mod headphones;
@@ -10,6 +11,7 @@ mod lyrics;
 mod audio;
 mod cache;
 mod collections;
+pub use backup::{back_up_if_due, forget_backups, open_or_recover, Opened};
 pub use settings::*;
 pub use headphones::*;
 pub use lyrics::*;
@@ -124,9 +126,9 @@ pub fn init_db(app_data_dir: &Path) -> rusqlite::Result<Connection> {
 /// Connection-level tuning, applied before any query runs.
 ///
 /// SQLite's defaults (`journal_mode=DELETE`, `synchronous=FULL`) are built
-/// for data you cannot re-derive. Everything in this file is either a cache
-/// of something public (lyrics, album metadata) or a library index that is
-/// rebuilt by rescanning the music folders, so the safety those defaults buy
+/// for data where every last write counts. Most of this file is a cache or an
+/// index that a rescan rebuilds, and the rest (hearts, playlists, AI readings)
+/// is copied weekly (see `backup`), so the safety those defaults buy
 /// is not worth their fsync cost. With `synchronous=NORMAL` under WAL an OS
 /// crash or power loss can lose the most recent transactions; an application
 /// crash cannot.

@@ -74,7 +74,7 @@ pub fn get_data_size() -> crate::models::DataSize {
     let dir = crate::app::app_data_dir();
     let file = |name: &str| std::fs::metadata(dir.join(name)).map(|m| m.len()).unwrap_or(0);
     crate::models::DataSize {
-        database_bytes: file("tanqi-music.db") + file("tanqi-music.db-wal") + file("tanqi-music.db-shm"),
+        database_bytes: file("tanqi-music.db") + file("tanqi-music.db-wal") + file("tanqi-music.db-shm") + dir_bytes(&crate::app::backups_dir()),
         covers_bytes: dir_bytes(&dir.join("covers")),
         cache_entries: crate::app::db().read(db::cache_stats).map(|(n, _)| n.max(0) as u64).unwrap_or(0),
     }
@@ -87,7 +87,9 @@ pub fn clear_api_cache() -> Result<(), String> {
 
 /// Deletes the chosen kinds of the app's own data (never the music files).
 pub fn delete_data(parts: Vec<crate::models::DataPart>) -> Result<(), String> {
-    crate::app::db().with(|c| db::delete_data(c, &parts)).map_err(String::from)
+    crate::app::db().with(|c| db::delete_data(c, &parts)).map_err(String::from)?;
+    db::forget_backups(&crate::app::app_data_dir(), &crate::app::backups_dir());
+    Ok(())
 }
 
 // ---------- headphone profiles ----------
@@ -305,6 +307,23 @@ pub async fn analyze_audio(
     crate::app::db().with(|c| db::save_audio_analysis(c, &analysis))?;
 
     Ok(audio::with_current_suggestion(analysis))
+}
+
+/// The waveform and exact length of the song at `path`: saved from last time, or read from the whole file and saved.
+/// `turn` as in `audio::stream::outline`. Takes a while, so not for an async thread.
+pub fn outline(path: &str, turn: Option<u64>) -> Result<audio::stream::Outline, String> {
+    let id = crate::local_ref::encode(std::path::Path::new(path));
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64);
+    let size = meta.len() as i64;
+    if let Some(saved) = crate::app::db().read(|c| db::get_outline(c, &id, mtime, size))? {
+        return Ok(saved);
+    }
+    let outline = audio::stream::outline(path, turn)?;
+    if let Err(e) = crate::app::db().with(|c| db::save_outline(c, &id, mtime, size, &outline)) {
+        log::warn!("couldn't save the waveform: {e}");
+    }
+    Ok(outline)
 }
 
 pub fn get_audio_analysis(track_id: String) -> Result<Option<AudioAnalysis>, String> {

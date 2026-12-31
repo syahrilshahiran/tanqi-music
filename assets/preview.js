@@ -1,38 +1,35 @@
-// Web Audio preview/A-B engine for AudioAnalysisModal. It plays by
-// decode-then-play (AudioBuffer + AudioBufferSourceNode), NOT an <audio>
-// element tapped through
+// Web Audio preview/A-B engine for AudioAnalysisModal. It plays in pieces
+// (see pieces.js), NOT an <audio> element tapped through
 // createMediaElementSource - that combination reliably failed with
 // `NotSupportedError` on WebKitGTK even when the file and its Content-Type
 // were correct, pointing at a gap in MediaElementAudioSourceNode support.
-// Decoding fully avoids that API; the tradeoff is no native transport, so
-// play/pause/seek are hand-rolled on AudioContext's own clock.
 //
 // Rust (src/ui/components/audio_analysis_modal.rs) drives this through
 // `tqPreview.cmd(name, args)` and receives events through the emitter it
 // installs with `tqPreview.setEmitter(fn)`:
-//   {ev:"loaded", duration} | {ev:"error", message} | {ev:"time", t}
+//   {ev:"loaded", duration} | {ev:"duration", duration} | {ev:"error", message} | {ev:"time", t}
 //   {ev:"state", playing, t} | {ev:"ended", duration}
 //
-// Graph:  source -> entry -> [peaking filters] -> preamp -> volume -> out
+// Graph:  pieces -> entry -> [peaking filters] -> preamp -> volume -> out
 // `entry` is permanent so sources don't care whether any filters exist
 // between it and the preamp (an already-balanced track can legitimately
 // be suggested zero bands).
 (function () {
+  const P = window.tqPieces;
   const dbToGain = (db) => Math.pow(10, db / 20);
 
   let emit = () => {};
 
   const S = {
     ctx: null,
-    buffer: null,
-    source: null,
+    track: null, // see `open` in pieces.js
+    voice: null,
     entry: null,
     filters: [],
     preamp: null,
     volume: null,
     eq: { bands: [], preampDb: 0, enabled: true },
     volumeGain: 1,
-    startCtxTime: 0, // ctx.currentTime that corresponds to track position 0
     pausedAt: 0,
     playing: false,
     timer: null,
@@ -94,14 +91,14 @@
   }
 
   function position() {
-    if (!S.ctx || !S.buffer || !S.playing) return S.pausedAt;
-    return Math.min(S.ctx.currentTime - S.startCtxTime, S.buffer.duration);
+    return S.playing && S.voice ? P.position(S.voice) : S.pausedAt;
   }
 
   function startTimer() {
     stopTimer();
     S.timer = setInterval(() => {
       if (S.playing) emit({ ev: "time", t: position() });
+      keepUp();
     }, 50);
   }
   function stopTimer() {
@@ -109,55 +106,48 @@
     S.timer = null;
   }
 
-  function stopSource() {
-    if (S.source) {
-      S.source.onended = null;
-      try {
-        S.source.stop();
-      } catch (_) {}
-      S.source = null;
+  function keepUp() {
+    if (!S.playing || !S.voice) return;
+    const message = P.failure(S.voice);
+    if (message) {
+      pause();
+      emit({ ev: "error", message });
+      return;
     }
+    P.feed(S.voice);
   }
 
-  // AudioBufferSourceNode is single-use (no native pause/resume), so every
-  // play/resume/seek makes a new one against the same decoded buffer and
-  // the same persistent filter chain.
+  function stopVoice() {
+    if (S.voice) P.drop(S.voice);
+    S.voice = null;
+  }
+
+  function onEnded(voice) {
+    stopVoice();
+    stopTimer();
+    S.playing = false;
+    S.pausedAt = P.seconds(voice.track);
+    emit({ ev: "ended", duration: S.pausedAt });
+  }
+
   function playFrom(offset) {
     const c = ensureCtx();
     if (c.state === "suspended") c.resume();
-    if (!S.buffer) return;
-    stopSource();
-    const buffer = S.buffer;
-    const source = c.createBufferSource();
-    source.buffer = buffer;
-    source.connect(S.entry);
-    source.onended = () => {
-      // A rapid seek/pause/replay can stop this exact node and start a
-      // newer one before this (async) event fires - only the node that's
-      // still current when its own "ended" arrives is a genuine
-      // end-of-track; a superseded one firing late is ignored. (A shared
-      // "was this manually stopped" flag doesn't survive quick back-to-back
-      // stop/restart cycles.)
-      if (S.source !== source) return;
-      stopTimer();
-      S.source = null;
-      S.playing = false;
-      S.pausedAt = buffer.duration;
-      emit({ ev: "ended", duration: buffer.duration });
-    };
-    source.start(0, offset);
-    S.source = source;
-    S.startCtxTime = c.currentTime - offset;
+    if (!S.track) return;
+    stopVoice();
+    S.voice = P.voice(S.track, offset, { ended: onEnded, played: keepUp });
+    S.voice.input.connect(S.entry);
     S.playing = true;
     S.pausedAt = offset;
     startTimer();
     emit({ ev: "state", playing: true, t: offset });
+    keepUp();
   }
 
   function pause() {
-    if (!S.playing || !S.source) return;
+    if (!S.playing || !S.voice) return;
     const t = position();
-    stopSource();
+    stopVoice();
     stopTimer();
     S.playing = false;
     S.pausedAt = t;
@@ -167,14 +157,17 @@
   async function load(url) {
     const token = ++S.loadToken;
     try {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error("couldn't load the audio file (HTTP " + resp.status + ")");
-      const bytes = await resp.arrayBuffer();
-      const decoded = await ensureCtx().decodeAudioData(bytes);
-      if (token !== S.loadToken) return; // closed/reloaded while decoding
-      S.buffer = decoded;
+      const track = await P.open(ensureCtx(), url);
+      if (track.whole && token === S.loadToken) await P.decodeWhole(track);
+      if (token !== S.loadToken) return; // closed/reloaded meanwhile
+      S.track = track;
       S.pausedAt = 0;
-      emit({ ev: "loaded", duration: decoded.duration });
+      const said = P.seconds(track);
+      emit({ ev: "loaded", duration: said });
+      // What the file says of its length can be a guess.
+      if (track.exact) return;
+      await P.outline(track).catch(() => {});
+      if (token === S.loadToken && P.seconds(track) !== said) emit({ ev: "duration", duration: P.seconds(track) });
     } catch (e) {
       if (token !== S.loadToken) return;
       emit({ ev: "error", message: String((e && e.message) || e) });
@@ -184,14 +177,14 @@
   function close() {
     S.loadToken++;
     stopTimer();
-    stopSource();
+    stopVoice();
     if (S.ctx) {
       try {
         S.ctx.close();
       } catch (_) {}
     }
     S.ctx = null;
-    S.buffer = null;
+    S.track = null;
     S.entry = S.preamp = S.volume = null;
     S.filters = [];
     S.playing = false;

@@ -103,11 +103,10 @@ pub(super) fn detect(samples: &[f32], sample_rate: u32, max_seconds: f32) -> Tem
     }
 
     let Ok(result) =
-        stratum_dsp::analyze_audio(samples, sample_rate, stratum_dsp::AnalysisConfig::default())
+        stratum_dsp::analyze_audio(samples, sample_rate, &stratum_dsp::AnalysisConfig::default())
     else {
         return TempoAndKey::default();
     };
-    let confidence = stratum_dsp::compute_confidence(&result);
 
     TempoAndKey {
         // `bpm <= 0.0` is stratum-dsp's own "detection failed" signal.
@@ -116,8 +115,8 @@ pub(super) fn detect(samples: &[f32], sample_rate: u32, max_seconds: f32) -> Tem
         // tonal or heavily percussive material, and the crate documents
         // <0.3 confidence as "may be unreliable" - reporting a wrong key
         // confidently is worse than reporting none, so those are dropped.
-        key: if confidence.key_confidence >= MIN_KEY_CONFIDENCE {
-            Some(result.key.name())
+        key: if result.confidence.key_confidence >= MIN_KEY_CONFIDENCE {
+            result.key.map(|k| k.name())
         } else {
             None
         },

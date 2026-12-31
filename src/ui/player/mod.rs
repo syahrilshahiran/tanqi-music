@@ -290,6 +290,12 @@ pub fn use_player_provider(settings: Signal<app_lib::models::AppSettings>) -> Pl
         cmd("setEq", json!({"bands": bands, "preampDb": (player.eq_preamp)(), "enabled": (player.eq_enabled)()}));
     });
 
+    // The next Track is already set up with an EQ of its own; keep that in step with the choices here.
+    use_effect(move || {
+        let _ = ((player.user_touched_eq)(), (player.eq_strength)());
+        player.refresh_next();
+    });
+
     // Volume / mute (setTargetAtTime in the engine avoids clicks), persisted.
     use_effect(move || {
         let (v, m) = ((player.volume)(), (player.muted)());
@@ -325,7 +331,7 @@ impl Player {
 
     pub fn current_track(&self) -> Option<TrackSummary> {
         let idx = (self.current_index)()?;
-        (self.queue)().get(idx).cloned()
+        self.queue.read().get(idx).cloned()
     }
 
     pub fn get_position(&self) -> f64 {
@@ -380,6 +386,16 @@ impl Player {
                 if token == *this.load_token.peek() {
                     this.load_failed(v["message"].as_str().unwrap_or("playback failed"));
                 }
+            }
+            // Playing, but the rest of the file can't be read any more.
+            "playError" => {
+                this.is_playing.set(false);
+                this.load_failed(v["message"].as_str().unwrap_or("playback failed"));
+            }
+            // The current Track's waveform and exact length, a moment after it started.
+            "outline" => {
+                this.duration.set(v["duration"].as_f64().unwrap_or(0.0));
+                this.waveform.set(waveform_from(&v["waveform"]));
             }
             "promoted" => {
                 let key = v["key"].as_str().unwrap_or("").to_string();
@@ -447,6 +463,7 @@ impl Player {
         this.analysis.set(None);
         this.pending.set(None);
         // Clean up whatever the previous track downloaded.
+        self.reset_prefetch();
         cmd("stop", json!({}));
         this.is_playing.set(false);
 

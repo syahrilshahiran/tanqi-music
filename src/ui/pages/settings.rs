@@ -485,7 +485,7 @@ pub fn Settings() -> Element {
                             div { class: "danger-zone__text",
                                 p { class: "danger-zone__label", "Library data" }
                                 p { class: "danger-zone__hint",
-                                    "Size on disk: {format_bytes(size.database_bytes + size.covers_bytes)} · database {format_bytes(size.database_bytes)} · covers {format_bytes(size.covers_bytes)}"
+                                    "Size on disk: {format_bytes(size.database_bytes + size.covers_bytes)} · database and its backups {format_bytes(size.database_bytes)} · covers {format_bytes(size.covers_bytes)}"
                                 }
                             }
                         }

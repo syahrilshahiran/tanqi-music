@@ -1,15 +1,21 @@
 // Web Audio playback engine. The Rust side (src/ui/player.rs) owns the
 // queue / shuffle / repeat / EQ state and drives this through
 // `tqEngine.cmd(...)`; this file owns only what has to live in the webview -
-// the AudioContext graph, decoded buffers and gapless scheduling - and
+// the AudioContext graph, decoded audio and gapless scheduling - and
 // reports back through the emitter installed with `tqEngine.setEmitter`.
 //
-// Graph:  source -> entry -> [correction filters -> correction preamp] ->
-//         eqEntry -> [tone-EQ filters] -> preamp -> normGain -> volume -> out
-// `entry`, `eqEntry`, `preamp` are permanent so either filter chain can be
-// rebuilt mid-playback without touching a live source's connection.
+// A Track is played in pieces of a few seconds (see pieces.js).
+//
+// Graph:  pieces -> input -> [tone-EQ filters] -> preamp -> normGain -> entry ->
+//         [correction filters -> correction preamp] -> master -> volume -> out
+// Everything up to `entry` is a voice, one per Track: at a gapless join two
+// Tracks are scheduled at once, each with the EQ and level meant for it.
+// `entry` and `master` are permanent so the correction can be rebuilt
+// mid-playback without touching a live source's connection.
 (function () {
   const WAVEFORM_BARS = 100;
+  const FETCH_AHEAD = 45; // seconds before the end, for a Track that has to be decoded whole
+  const P = window.tqPieces;
   const dbToGain = (db) => Math.pow(10, db / 20);
 
   // Rust installs this (see `Player` in ui/player.rs) to receive events.
@@ -18,11 +24,8 @@
   const S = {
     ctx: null,
     entry: null,
-    eqEntry: null,
-    preamp: null,
-    norm: null,
+    master: null,
     volume: null,
-    eqFilters: [],
     corrFilters: [],
     corrPreamp: null,
     eq: { bands: [], preampDb: 0, enabled: true },
@@ -31,19 +34,20 @@
     volumeGain: 1,
     duck: 1, // 0-1 multiplier while the system asks us to be quiet (Android audio focus)
     // current track
-    buffer: null,
-    source: null,
-    startCtxTime: 0,
+    track: null, // see `open` in pieces.js, and `outline`
+    normDb: null,
+    voice: null, // see `makeVoice`
     pausedAt: 0,
     playing: false,
     seeking: false,
     // load bookkeeping
-    pending: new Map(), // token -> {buffer, normDb}
+    pending: new Map(), // token -> track
+    turn: Date.now(), // grows with every load; tells Rust which outlines are still of use
     // gapless lookahead
-    next: null, // {key, buffer, normDb}
-    nextWanted: null, // {key, url, normDb}
+    next: null, // {key, track, normDb, eq}
+    nextWanted: null, // {key, url, normDb, eq, asked, whole}
     nextToken: 0,
-    scheduled: null, // {source, timeout, key}
+    scheduled: null, // {voice, timeout, key}
     timer: null,
   };
 
@@ -63,61 +67,65 @@
   function buildGraph() {
     const c = S.ctx;
     S.entry = c.createGain();
-    S.eqEntry = c.createGain();
-    S.preamp = c.createGain();
-    S.norm = c.createGain();
+    S.master = c.createGain();
     S.volume = c.createGain();
     S.volume.gain.value = S.volumeGain * S.duck;
-    S.preamp.connect(S.norm);
-    S.norm.connect(S.volume);
+    S.master.connect(S.volume);
     // Meter tap: a dead-end branch, read-only, ahead of the volume fader so
     // the bars show the signal, not the fader position.
     S.analyser = c.createAnalyser();
     S.analyser.fftSize = 2048;
-    S.analyser.smoothingTimeConstant = 0.6;
-    S.norm.connect(S.analyser);
+    S.analyser.smoothingTimeConstant = 0.36;
+    S.master.connect(S.analyser);
     S.volume.connect(c.destination);
-    rebuildEq();
     rebuildCorrection();
   }
 
-  function rebuildEq() {
+  // A Track being played from `offset` seconds on, with its own tone EQ and level.
+  function makeVoice(track, offset, eq, normDb) {
     const c = S.ctx;
-    if (!c) return;
-    S.eqEntry.disconnect();
-    S.eqFilters.forEach((f) => f.disconnect());
-    const { bands, enabled } = S.eq;
-    if (!bands.length) {
-      S.eqFilters = [];
-      S.eqEntry.connect(S.preamp);
-    } else {
-      const fs = bands.map((b) => {
-        const f = c.createBiquadFilter();
-        f.type = "peaking";
-        f.frequency.value = b.freq;
-        f.Q.value = b.q;
-        f.gain.value = enabled ? b.gain : 0;
-        return f;
-      });
-      S.eqEntry.connect(fs[0]);
-      for (let i = 0; i < fs.length - 1; i++) fs[i].connect(fs[i + 1]);
-      fs[fs.length - 1].connect(S.preamp);
-      S.eqFilters = fs;
-    }
-    applyEqValues();
+    const voice = P.voice(track, offset, { ended: onVoiceEnded, played: keepUp, fed: maybeArmGapless });
+    Object.assign(voice, { filters: [], preamp: c.createGain(), norm: c.createGain() });
+    voice.preamp.connect(voice.norm);
+    voice.norm.connect(S.entry);
+    shapeVoice(voice, eq);
+    levelVoice(voice, normDb);
+    return voice;
   }
 
-  function applyEqValues() {
-    const { bands, preampDb, enabled } = S.eq;
-    S.eqFilters.forEach((f, i) => {
+  // Gives a voice its EQ; the filters are only replaced when their number changes.
+  function shapeVoice(voice, { bands, preampDb, enabled }) {
+    if (voice.filters.length !== bands.length || !voice.shaped) {
+      voice.shaped = true;
+      voice.input.disconnect();
+      voice.filters.forEach((f) => f.disconnect());
+      voice.filters = bands.map(() => {
+        const f = S.ctx.createBiquadFilter();
+        f.type = "peaking";
+        return f;
+      });
+      [voice.input, ...voice.filters].reduce((from, to) => (from.connect(to), to)).connect(voice.preamp);
+    }
+    voice.filters.forEach((f, i) => {
       const b = bands[i];
-      if (!b) return;
       f.frequency.value = b.freq;
       f.Q.value = b.q;
       f.gain.value = enabled ? b.gain : 0;
     });
-    if (S.preamp) S.preamp.gain.value = enabled ? dbToGain(preampDb) : 1;
+    voice.preamp.gain.value = enabled ? dbToGain(preampDb) : 1;
   }
+
+  function levelVoice(voice, db) {
+    voice.norm.gain.value = db == null ? 1 : dbToGain(db);
+  }
+
+  function dropVoice(voice) {
+    P.drop(voice);
+    [...voice.filters, voice.preamp, voice.norm].forEach((n) => n.disconnect());
+  }
+
+  // The next Track's EQ: its own suggestion, or (none given) whatever the sliders say. On or off is one switch for all.
+  const nextEq = (n) => (n.eq ? { ...n.eq, enabled: S.eq.enabled } : S.eq);
 
   function rebuildCorrection() {
     const c = S.ctx;
@@ -129,7 +137,7 @@
     if (!p || !p.bands.length) {
       S.corrFilters = [];
       S.corrPreamp = null;
-      S.entry.connect(S.eqEntry);
+      S.entry.connect(S.master);
       return;
     }
     const fs = p.bands.map((b) => {
@@ -145,7 +153,7 @@
     S.entry.connect(fs[0]);
     for (let i = 0; i < fs.length - 1; i++) fs[i].connect(fs[i + 1]);
     fs[fs.length - 1].connect(pre);
-    pre.connect(S.eqEntry);
+    pre.connect(S.master);
     S.corrFilters = fs;
     S.corrPreamp = pre;
   }
@@ -168,29 +176,57 @@
     return out.map((p) => p / loudest);
   }
 
-  async function fetchDecode(url) {
-    const resp = await fetch(url);
-    // The app answers a file it can't serve with the reason, in words for the listener.
-    if (!resp.ok) throw new Error((await resp.text()) || "couldn't load the audio file (HTTP " + resp.status + ")");
-    const bytes = await resp.arrayBuffer();
-    return await ctx().decodeAudioData(bytes);
+  async function decodeWhole(track) {
+    await P.decodeWhole(track);
+    track.outline = peaks(track.pieces[0].buffer);
+    return track;
+  }
+
+  // The waveform and exact length take reading the whole file the first time, so they come a moment later. The next
+  // Track's are fetched once this one's are there.
+  async function outline(track) {
+    if (track.outline || track.outlining) return;
+    track.outlining = true;
+    try {
+      track.outline = await P.outline(track, S.turn);
+    } catch (_) {
+      // it plays without
+    }
+    track.outlining = false;
+    if (!track.outline) return;
+    if (S.track === track) emit({ ev: "outline", duration: P.seconds(track), waveform: track.outline });
+    if (S.track && S.track.outline && S.next) outline(S.next.track);
+  }
+
+  // Runs on a timer and whenever a piece has played out: a minimised webview throttles the timer.
+  function keepUp() {
+    if (!S.playing || !S.voice) return;
+    const message = P.failure(S.voice);
+    if (message) {
+      handlers.stop();
+      emit({ ev: "playError", message });
+      return;
+    }
+    P.feed(S.voice);
+    if (S.scheduled) P.feed(S.scheduled.voice);
+    fetchNextWhenDue();
   }
 
   function setNorm(db) {
-    if (!S.norm) return;
-    S.norm.gain.value = db == null ? 1 : dbToGain(db);
+    S.normDb = db;
+    if (S.voice) levelVoice(S.voice, db);
   }
 
   function position() {
-    if (!S.ctx || !S.buffer) return 0;
-    if (!S.playing) return S.pausedAt;
-    return Math.min(S.ctx.currentTime - S.startCtxTime, S.buffer.duration);
+    if (!S.ctx || !S.track) return 0;
+    return S.playing && S.voice ? P.position(S.voice) : S.pausedAt;
   }
 
   function startTimer() {
     stopTimer();
     S.timer = setInterval(() => {
       if (S.playing && !S.seeking) emit({ ev: "time", t: position(), playing: true });
+      keepUp();
     }, 250);
   }
   function stopTimer() {
@@ -201,116 +237,124 @@
   function cancelScheduled() {
     if (!S.scheduled) return;
     clearTimeout(S.scheduled.timeout);
-    const stray = S.scheduled.source;
-    stray.onended = null;
-    try {
-      stray.stop();
-    } catch (_) {}
+    dropVoice(S.scheduled.voice);
     S.scheduled = null;
   }
 
-  function stopSource() {
-    if (S.source) {
-      S.source.onended = null;
-      try {
-        S.source.stop();
-      } catch (_) {}
-      S.source = null;
-    }
+  function stopVoice() {
+    if (S.voice) dropVoice(S.voice);
+    S.voice = null;
   }
 
-  // Every source that becomes the current one gets this, however it got there (started or promoted).
-  function onSourceEnded(source) {
-    if (S.source !== source) return;
+  function onVoiceEnded(voice) {
+    const current = S.voice === voice;
+    dropVoice(voice);
+    if (!current) return;
     if (S.scheduled) {
       // Gapless handover. Don't wait for the timeout: a minimised webview throttles it.
-      const sch = S.scheduled;
-      clearTimeout(sch.timeout);
-      promote(sch.endCtx);
+      clearTimeout(S.scheduled.timeout);
+      promote();
       return;
     }
     stopTimer();
+    S.pausedAt = P.seconds(voice.track);
     S.playing = false;
+    S.voice = null;
     emit({ ev: "ended" });
   }
 
   function playFrom(offset) {
     const c = ctx();
     if (c.state === "suspended") c.resume();
-    if (!S.buffer) return;
+    if (!S.track) return;
     cancelScheduled();
-    stopSource();
-    const source = c.createBufferSource();
-    source.buffer = S.buffer;
-    source.connect(S.entry);
-    source.onended = () => onSourceEnded(source);
-    source.start(0, offset);
-    S.source = source;
-    S.startCtxTime = c.currentTime - offset;
+    stopVoice();
+    S.voice = makeVoice(S.track, offset, S.eq, S.normDb);
     S.playing = true;
     startTimer();
-    maybeArmGapless();
+    keepUp();
   }
 
+  // Once the end of this Track is known and scheduled, the next one goes right behind it.
   function maybeArmGapless() {
-    const c = S.ctx;
     const n = S.next;
-    if (!c || !S.buffer || !n || !S.playing || S.scheduled) return;
+    const v = S.voice;
+    if (!v || !v.done || v.origin === null || !n || !S.playing || S.scheduled) return;
     if (!S.nextWanted || S.nextWanted.key !== n.key) return;
-    const source = c.createBufferSource();
-    source.buffer = n.buffer;
-    source.connect(S.entry);
-    const endCtx = S.startCtxTime + S.buffer.duration;
-    source.start(Math.max(endCtx, c.currentTime));
-    const delay = Math.max(0, (endCtx - c.currentTime) * 1000);
-    const timeout = setTimeout(() => promote(endCtx), delay);
-    S.scheduled = { source, timeout, key: n.key, endCtx };
+    const voice = makeVoice(n.track, 0, nextEq(n), n.normDb);
+    voice.origin = v.origin + v.upto;
+    S.scheduled = { voice, key: n.key };
+    P.feed(voice);
+    // Not from `voice.origin` before that: late (it was only just decoded), it starts now and counts from there.
+    S.scheduled.timeout = setTimeout(promote, Math.max(0, ((voice.origin - P.clock(S.ctx)) / n.track.rate) * 1000));
   }
 
-  function promote(startCtxTime) {
+  function promote() {
     const sch = S.scheduled;
     const n = S.next;
     if (!sch || !n) return;
-    S.buffer = n.buffer;
-    S.source = sch.source;
+    S.voice = sch.voice;
+    S.eq = nextEq(n);
+    S.normDb = n.normDb;
     S.scheduled = null;
-    S.next = null;
-    S.startCtxTime = startCtxTime;
     S.playing = true;
     startTimer();
-    setNorm(n.normDb);
-    const source = sch.source;
-    source.onended = () => onSourceEnded(source);
-    emit({ ev: "promoted", key: n.key, duration: n.buffer.duration, waveform: peaks(n.buffer) });
+    takeOver(n, false);
+    keepUp();
   }
 
-  async function prefetch(want) {
-    // Same track re-requested without a URL: just refresh norm / re-arm.
-    if (want && !want.url && S.nextWanted && S.nextWanted.key === want.key) {
-      S.nextWanted.normDb = want.normDb;
-      if (S.next) S.next.normDb = want.normDb;
-      maybeArmGapless();
+  // The next Track is now the current one.
+  function takeOver(n, manual) {
+    S.track = n.track;
+    S.next = null;
+    S.nextWanted = null;
+    emit({ ev: "promoted", key: n.key, duration: P.seconds(n.track), waveform: n.track.outline || [], manual });
+    outline(n.track);
+  }
+
+  // The next Track keeps its audio, but its level or EQ may have changed.
+  function refreshNext({ normDb, eq }) {
+    Object.assign(S.nextWanted, { normDb, eq });
+    if (S.next) Object.assign(S.next, { normDb, eq });
+    if (S.scheduled) {
+      shapeVoice(S.scheduled.voice, nextEq(S.next));
+      levelVoice(S.scheduled.voice, normDb);
+    }
+    maybeArmGapless();
+  }
+
+  function prefetch(want) {
+    if (want && S.nextWanted && S.nextWanted.key === want.key && (!want.url || S.next)) {
+      refreshNext(want);
       return;
     }
-    const token = ++S.nextToken;
-    S.nextWanted = want;
-    if (!want) {
-      S.next = null;
-      cancelScheduled();
-      return;
-    }
-    if (S.next && S.next.key === want.key) {
-      S.next.normDb = want.normDb;
-      maybeArmGapless();
-      return;
-    }
+    ++S.nextToken;
+    // Nothing to fetch it from: the Track will be loaded when its turn comes.
+    S.nextWanted = want && want.url ? { ...want, asked: false } : null;
     S.next = null;
     cancelScheduled();
+    return fetchNextWhenDue();
+  }
+
+  // Opening the next Track early costs little: it is only its first piece. One that has to be decoded whole takes
+  // about 23 MB a minute, so that waits until the end of this one is near.
+  async function fetchNextWhenDue() {
+    const want = S.nextWanted;
+    if (!want || want.asked) return;
+    if (want.whole && !(S.track && P.seconds(S.track) - position() <= FETCH_AHEAD)) return;
+    want.asked = true;
+    const token = S.nextToken;
     try {
-      const buffer = await fetchDecode(want.url);
+      const track = want.whole ? await decodeWhole(want.whole) : await P.open(ctx(), want.url);
       if (token !== S.nextToken) return;
-      S.next = { key: want.key, buffer, normDb: want.normDb };
+      if (track.whole && !want.whole) {
+        want.whole = track;
+        want.asked = false;
+        return fetchNextWhenDue();
+      }
+      S.next = { key: want.key, track, normDb: want.normDb, eq: want.eq };
       maybeArmGapless();
+      if (S.track && S.track.outline) outline(track);
     } catch (_) {
       // not fatal: that transition just won't be gapless
     }
@@ -318,25 +362,27 @@
 
   const handlers = {
     async load({ token, url }) {
+      S.turn++;
       try {
-        const buffer = await fetchDecode(url);
-        S.pending.set(token, buffer);
-        emit({ ev: "loaded", token, duration: buffer.duration, waveform: peaks(buffer) });
+        let track = await P.open(ctx(), url);
+        if (track.whole) track = await decodeWhole(track);
+        S.pending.set(token, track);
+        emit({ ev: "loaded", token, duration: P.seconds(track), waveform: track.outline || [] });
       } catch (e) {
         emit({ ev: "loadError", token, message: String(e && e.message ? e.message : e) });
       }
     },
     start({ token, normDb, offset }) {
-      const buffer = S.pending.get(token);
+      const track = S.pending.get(token);
       S.pending.clear();
-      if (!buffer) return;
-      S.buffer = buffer;
+      if (!track) return;
+      S.track = track;
       S.pausedAt = 0;
       setNorm(normDb);
       playFrom(offset || 0);
+      outline(track);
     },
-    // Reuse the already-decoded lookahead buffer (manual skip to the track
-    // that was prefetched).
+    // Manual skip to the track that was prefetched.
     startNext({ key, normDb }) {
       const n = S.next;
       if (!n || n.key !== key) {
@@ -344,25 +390,26 @@
         return;
       }
       S.next = null;
-      S.buffer = n.buffer;
+      S.nextWanted = null;
+      S.eq = nextEq(n);
+      S.normDb = normDb;
       S.pausedAt = 0;
-      setNorm(normDb);
+      S.track = n.track;
       playFrom(0);
-      emit({ ev: "promoted", key, duration: n.buffer.duration, waveform: peaks(n.buffer), manual: true });
+      takeOver(n, true);
     },
     pause() {
       if (!S.playing) return;
       cancelScheduled();
       S.pausedAt = position();
-      stopSource();
+      stopVoice();
       S.playing = false;
       stopTimer();
       emit({ ev: "time", t: S.pausedAt });
     },
     resume() {
-      if (!S.buffer || S.playing) return;
-      const at = S.pausedAt >= S.buffer.duration ? 0 : S.pausedAt;
-      playFrom(at);
+      if (!S.track || S.playing) return;
+      playFrom(S.pausedAt >= P.seconds(S.track) ? 0 : S.pausedAt);
     },
     seek({ t }) {
       S.pausedAt = t;
@@ -374,10 +421,10 @@
     stop() {
       S.pending.clear();
       cancelScheduled();
-      stopSource();
+      stopVoice();
       stopTimer();
       S.playing = false;
-      S.buffer = null;
+      S.track = null;
       S.next = null;
       S.nextWanted = null;
       ++S.nextToken;
@@ -393,12 +440,10 @@
       S.volumeGain = gain;
       if (S.volume && S.ctx) S.volume.gain.setTargetAtTime(gain * S.duck, S.ctx.currentTime, 0.015);
     },
-    // structure = true when the band count changed (needs a rebuild)
-    setEq({ bands, preampDb, enabled, structure }) {
+    setEq({ bands, preampDb, enabled }) {
       S.eq = { bands, preampDb, enabled };
-      if (!S.ctx) return;
-      if (structure || S.eqFilters.length !== bands.length) rebuildEq();
-      else applyEqValues();
+      if (S.voice) shapeVoice(S.voice, S.eq);
+      if (S.scheduled) shapeVoice(S.scheduled.voice, nextEq(S.next));
     },
     setCorrection({ profile, enabled, structure }) {
       S.corr = profile;
@@ -419,16 +464,25 @@
   // player bar renders, so no per-frame traffic crosses to Rust. The canvas
   // comes and goes with the bar, so it is looked up each frame.
   const METER_BARS = 20;
-  const meter = { raf: 0, bins: null, peaks: new Float32Array(METER_BARS), levels: new Float32Array(METER_BARS) };
+  const meter = { raf: 0, drawn: 0, canvas: null, bins: null, peaks: new Float32Array(METER_BARS), levels: new Float32Array(METER_BARS) };
 
-  function meterFrame() {
-    meter.raf = requestAnimationFrame(meterFrame);
+  const METER_EVERY_MS = 30; // about 30 frames a second, which look the same as 60 and cost half
+  const METER_IDLE_MS = 250; // paused, with all bars down: only a canvas that is new or resized needs drawing
+
+  function meterFrame(now) {
+    const still = !S.playing && meter.levels.every((l) => l < 0.005) && meter.peaks.every((p) => p < 0.005);
+    if (still) setTimeout(() => (meter.raf = requestAnimationFrame(meterFrame)), METER_IDLE_MS);
+    else meter.raf = requestAnimationFrame(meterFrame);
+    if (now - meter.drawn < METER_EVERY_MS) return;
+    meter.drawn = now;
     const canvas = document.getElementById("tq-meter");
     if (!canvas || !S.analyser) return;
     const dpr = window.devicePixelRatio || 1;
     const w = Math.round(canvas.clientWidth * dpr);
     const h = Math.round(canvas.clientHeight * dpr);
     if (!w || !h) return;
+    if (still && canvas === meter.canvas && canvas.width === w && canvas.height === h) return;
+    meter.canvas = canvas;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -459,9 +513,9 @@
       // Pink-ish tilt so the highs aren't permanently dark.
       const v = Math.min(1, (sum / (hi - lo) / 255) * (1 + i / METER_BARS * 0.6));
       // Fast attack, gentle fall.
-      meter.levels[i] = v > meter.levels[i] ? v : meter.levels[i] * 0.88 + v * 0.12;
+      meter.levels[i] = v > meter.levels[i] ? v : meter.levels[i] * 0.77 + v * 0.23;
       if (meter.levels[i] >= meter.peaks[i]) meter.peaks[i] = meter.levels[i];
-      else meter.peaks[i] = Math.max(0, meter.peaks[i] - 0.012);
+      else meter.peaks[i] = Math.max(0, meter.peaks[i] - 0.024);
       const lit = Math.round(meter.levels[i] * segs);
       const peakSeg = Math.min(segs - 1, Math.round(meter.peaks[i] * segs));
       const x = Math.round(i * slot + gap);

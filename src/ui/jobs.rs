@@ -43,6 +43,12 @@ pub enum JobKind {
     DeepDive,
 }
 
+impl JobKind {
+    fn waits_on_ai(self) -> bool {
+        matches!(self, JobKind::Lyrics | JobKind::Translation | JobKind::DeepDive)
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Job {
     pub id: String,
@@ -69,6 +75,12 @@ pub struct JobControls {
 impl JobControls {
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.peek().contains(&*self.id.peek())
+    }
+
+    async fn cancelled(&self) {
+        while !self.is_cancelled() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
     }
 
     pub fn report(&self, progress: Option<f64>, detail: Option<String>) {
@@ -226,7 +238,17 @@ impl Jobs {
 
                 this.patch(&id, |j| j.status = JobStatus::Running);
                 let controls = JobControls { id: Signal::new(id.clone()), jobs: this.jobs, cancelled: this.cancelled };
-                let result = (spec.run)(controls).await;
+                let work = (spec.run)(controls);
+                let result = if spec.kind.waits_on_ai() {
+                    // A server can take the request and never answer, and everything behind this would wait with
+                    // it. Dropping the work also drops the request (see `with_analyzer`).
+                    tokio::select! {
+                        r = work => r,
+                        _ = controls.cancelled() => Ok(()),
+                    }
+                } else {
+                    work.await
+                };
                 let cancelled = this.cancelled.peek().contains(&id);
                 match result {
                     Ok(()) => {
@@ -262,8 +284,8 @@ impl Jobs {
         });
     }
 
-    /// Drops a queued job outright, or asks a running one to stop at its
-    /// next checkpoint.
+    /// Drops a queued job outright, or asks a running one to stop: at its
+    /// next checkpoint, or right away when it is waiting for the AI.
     pub fn cancel(&self, id: &str) {
         let mut cancelled = self.cancelled;
         cancelled.write().insert(id.to_string());
@@ -371,7 +393,7 @@ where
             let mut tally = Counts::default();
             let mut first_error = None;
             for (i, item) in items.into_iter().enumerate() {
-                // Checked between items: one already in flight can't be aborted.
+                // One already in flight is finished first, except with the AI (see `Jobs::drain`).
                 if c.is_cancelled() {
                     break;
                 }
@@ -385,9 +407,10 @@ where
                         first_error.get_or_insert(e);
                     }
                 }
+                // After every item: a job stopped in the middle still says how far it got.
+                *counts.borrow_mut() = tally;
                 c.report(Some((i + 1) as f64 / n as f64), Some(name));
             }
-            *counts.borrow_mut() = tally;
             batch_result(tally, first_error)
         }
     })

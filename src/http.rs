@@ -8,18 +8,21 @@ use std::future::Future;
 /// Sent on every request. MusicBrainz and LRCLIB ask clients for a
 /// descriptive User-Agent (etiquette, not auth) - kept generic and
 /// non-personal since this is a local desktop app, not a hosted service.
-const USER_AGENT: &str = "Tanqi/0.1 (Dioxus desktop app)";
+const USER_AGENT: &str = concat!("Tanqi/", env!("CARGO_PKG_VERSION"), " (local music player)");
 
 /// Lookups (GET/HEAD) against public services give up after this, so a hung
 /// one fails (and can be retried) instead of leaving the UI waiting.
 const GET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A hosted model (or LM Studio, which speaks the same language) that has said nothing for this long isn't going to.
+const HOSTED_AI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 static HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         // A server that doesn't answer at all should fail quickly. There is
         // deliberately no overall timeout here: a local model can take
-        // minutes to answer a POST (see `GET_TIMEOUT` for the lookups).
+        // minutes to answer a POST (the others set theirs per request).
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         // Only fails if the TLS backend can't initialize, which would break
@@ -104,7 +107,7 @@ impl Http for ReqwestHttp {
     }
 
     async fn post_json_with_headers(&self, url: &str, headers: &[(&str, &str)], body: &serde_json::Value) -> Result<Reply, HttpError> {
-        let mut req = client().post(url).json(body);
+        let mut req = client().post(url).json(body).timeout(HOSTED_AI_TIMEOUT);
         for (k, v) in headers {
             req = req.header(*k, *v);
         }

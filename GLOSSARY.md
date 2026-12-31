@@ -13,7 +13,7 @@ A folder on disk the user has added so its audio files become Tracks.
 _Avoid_: Root, music folder, watch folder
 
 **Scan**:
-Reading a Library folder to add new or changed Tracks and drop Tracks whose files are gone.
+Reading a Library folder to add new or changed Tracks and drop Tracks whose files are gone. A file found at another path stays the same Track: its Favorite, Playlist entries and analyses go with it.
 _Avoid_: Import, sync, refresh
 
 **Library store**:
@@ -74,7 +74,7 @@ _Avoid_: Local id, local path, local URL
 ## Collections
 
 **Favorite**:
-A Track the user has hearted. It stays a Favorite while its file is missing from the library, and returns with the file.
+A Track the user has hearted. It stays a Favorite while its file is missing from the library, and returns with the file, also when the file turns up at another path.
 _Avoid_: Like, starred track
 
 **Playlist**:

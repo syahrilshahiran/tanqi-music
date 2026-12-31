@@ -87,12 +87,12 @@ pub fn delete_data(conn: &Connection, parts: &[crate::models::DataPart]) -> rusq
     let tx = conn.unchecked_transaction()?;
     for part in parts {
         let tables: &[&str] = match part {
-            Music => &["tracks", "library_folders"],
+            Music => &["tracks", "library_folders", "outlines"],
             AudioAnalyses => &["audio_analysis"],
             LyricsData => &["lyrics_analysis", "lyrics_translation"],
             ArtistPictures => &["artist_pictures"],
             HeadphoneCorrections => &["headphone_profiles"],
-            FavoritesAndPlaylists => &["favorites", "playlist_tracks", "playlists"],
+            FavoritesAndPlaylists => &["favorites", "playlist_tracks", "playlists", "departed_tracks"],
         };
         for table in tables {
             tx.execute(&format!("DELETE FROM {table}"), [])?;

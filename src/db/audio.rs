@@ -1,6 +1,7 @@
 //! Audio analyses.
 
 use super::*;
+use crate::audio::stream::Outline;
 
 pub(super) fn row_to_audio_analysis(row: &rusqlite::Row) -> rusqlite::Result<AudioAnalysis> {
     let eq_bands: String = row.get(5)?;
@@ -108,6 +109,30 @@ pub fn save_audio_analysis(conn: &Connection, analysis: &AudioAnalysis) -> rusql
             analysis.lowpass_hz,
             analysis.analysis_version as i64
         ],
+    )?;
+    Ok(())
+}
+
+/// The saved waveform and length of a Track, if its file is still the one they were taken from.
+pub fn get_outline(conn: &Connection, track_id: &str, mtime: i64, size: i64) -> rusqlite::Result<Option<Outline>> {
+    conn.query_row(
+        "SELECT peaks, seconds FROM outlines WHERE track_id = ?1 AND mtime = ?2 AND size = ?3",
+        params![track_id, mtime, size],
+        |r| {
+            let peaks: Vec<u8> = r.get(0)?;
+            Ok(Outline { peaks: peaks.iter().map(|p| *p as f32 / 255.0).collect(), seconds: r.get(1)? })
+        },
+    )
+    .optional()
+}
+
+/// Only for Tracks in the library: nothing would ever clean up after another file.
+pub fn save_outline(conn: &Connection, track_id: &str, mtime: i64, size: i64, outline: &Outline) -> rusqlite::Result<()> {
+    let peaks: Vec<u8> = outline.peaks.iter().map(|p| (p * 255.0).round() as u8).collect();
+    conn.execute(
+        "INSERT OR REPLACE INTO outlines (track_id, mtime, size, peaks, seconds)
+         SELECT id, ?2, ?3, ?4, ?5 FROM tracks WHERE id = ?1",
+        params![track_id, mtime, size, peaks, outline.seconds],
     )?;
     Ok(())
 }

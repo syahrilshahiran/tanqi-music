@@ -231,6 +231,18 @@ mod tests {
     }
 
     #[test]
+    fn ogg_vorbis_and_apple_lossless_files_are_read_and_analysed() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/audio/testdata");
+        for (file, title) in [("tone.ogg", "Ogg Song"), ("tone-alac.m4a", "Lossless Song")] {
+            let path = format!("{dir}/{file}");
+            let tags = read_local_track_tags(std::path::Path::new(&path));
+            assert_eq!(tags.title.as_deref(), Some(title));
+            assert!(tags.duration_ms.is_some_and(|ms| (1990..=2010).contains(&ms)), "{file}: {:?}", tags.duration_ms);
+            crate::audio::analyze_file(&path).unwrap_or_else(|e| panic!("{file}: {e}"));
+        }
+    }
+
+    #[test]
     fn nonexistent_file_reads_as_all_none_rather_than_panicking() {
         let tags = read_local_track_tags(std::path::Path::new("/nonexistent/path/does-not-exist.mp3"));
         assert!(tags.title.is_none());

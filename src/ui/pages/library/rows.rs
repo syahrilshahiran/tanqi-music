@@ -72,8 +72,10 @@ pub fn TrackListRow(
     let mut menu_open = use_signal(|| false);
     let is_fav = favorites.contains(&track.id);
     let summary = to_summary(&track);
-    let is_current = player.current_track().map(|t| t.id == track.id).unwrap_or(false);
-    let is_playing = (player.is_playing)();
+    // Memos, so a Track change or a pause redraws the rows it is about and not every row on the page.
+    let id = track.id.clone();
+    let is_current = use_memo(use_reactive!(|id| player.current_track().is_some_and(|t| t.id == id)))();
+    let is_playing = is_current && (player.is_playing)();
     let sub = match (show_artist, show_album, &track.album) {
         (true, true, Some(album)) => format!("{} · {album}", track.artist),
         (true, _, _) => track.artist.clone(),

@@ -12,8 +12,15 @@ pub struct Favorites(Signal<HashSet<String>>);
 pub fn use_favorites_provider() -> Favorites {
     let mut set = use_context_provider(|| Signal::new(HashSet::new()));
     use_future(move || async move {
-        if let Ok(ids) = api::list_favorites().await {
-            set.set(ids.into_iter().collect());
+        // A Scan can find a hearted file at a new path.
+        let mut changes = app_lib::app::library_changes().subscribe();
+        loop {
+            if let Ok(ids) = api::list_favorites().await {
+                set.set(ids.into_iter().collect());
+            }
+            if changes.changed().await.is_err() {
+                break;
+            }
         }
     });
     Favorites(set)

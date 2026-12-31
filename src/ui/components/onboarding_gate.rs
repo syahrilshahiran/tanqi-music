@@ -102,7 +102,7 @@ fn FolderPicker(initial: AppSettings, on_done: EventHandler<()>) -> Element {
                         busy.set(false); // cancelled
                         return;
                     }
-                    Ok(Some(folder)) => app_lib::with_store(move |s| s.add_folder(&folder, &app_lib::scanner::FsScanner)).await.map(|_| ()),
+                    Ok(Some(folder)) => app_lib::with_store(move |s| s.add_folder(&folder, &app_lib::scanner::FsScanner::default())).await.map(|_| ()),
                     Err(e) => Err(e),
                 };
                 match added {

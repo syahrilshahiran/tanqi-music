@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// Audio file extensions recognized when scanning a local folder (and when
 /// browsing folders to add) - kept in one place so they can't drift apart.
-pub const LOCAL_AUDIO_EXTENSIONS: &[&str] = &["flac", "wav", "mp3", "m4a", "aac"];
+pub const LOCAL_AUDIO_EXTENSIONS: &[&str] = &["flac", "wav", "mp3", "m4a", "aac", "ogg"];
 
 static STORAGE_READABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -21,8 +21,20 @@ pub fn set_storage_readable(readable: bool) {
     STORAGE_READABLE.store(readable, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// The production `FolderScanner`: real files, real tags.
-pub struct FsScanner;
+/// The production `FolderScanner`: real files, real tags. Made anew for each Scan.
+#[derive(Default)]
+pub struct FsScanner {
+    /// The cover file of each folder looked in so far: searching a folder again for every song in it takes minutes
+    /// when thousands of songs share one.
+    covers: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<PathBuf>>>,
+}
+
+impl FsScanner {
+    fn folder_cover(&self, dir: &Path) -> Option<PathBuf> {
+        let mut covers = self.covers.lock().unwrap();
+        covers.entry(dir.to_path_buf()).or_insert_with(|| find_local_cover_art(dir)).clone()
+    }
+}
 
 impl FolderScanner for FsScanner {
     /// A folder that isn't a directory (an unmounted drive, say) is an
@@ -67,7 +79,7 @@ impl FolderScanner for FsScanner {
             .embedded_cover
             .as_ref()
             .and_then(cache_embedded_cover)
-            .or_else(|| found.path.parent().and_then(find_local_cover_art));
+            .or_else(|| self.folder_cover(found.path.parent()?));
         Ok(Some(resolve_track(std::path::Path::new(folder), &found.path, tags, cover_path)))
     }
 }
@@ -274,19 +286,19 @@ mod tests {
         let store = LibraryStore::new(Db::in_memory().unwrap());
         let folder = root.to_string_lossy().to_string();
         write(&song, b"fake", 1_000);
-        store.add_folder(&folder, &FsScanner).unwrap();
+        store.add_folder(&folder, &FsScanner::default()).unwrap();
         let before = store.list_tracks().unwrap();
 
         // The share starts answering with its sign-in page, for a known file and a new one.
         write(&song, b"<!DOCTYPE html><title>Sign in</title>", 2_000);
         write(&root.join("new.mp3"), b"<!DOCTYPE html><title>Sign in</title>", 2_000);
-        let s = store.scan_all(&FsScanner).unwrap().summary;
+        let s = store.scan_all(&FsScanner::default()).unwrap().summary;
         assert_eq!((s.added, s.updated, s.removed, s.kept), (0, 0, 0, 1));
         assert_eq!(store.list_tracks().unwrap(), before);
 
         write(&song, b"fake again", 3_000);
         write(&root.join("new.mp3"), b"fake", 3_000);
-        let s = store.scan_all(&FsScanner).unwrap().summary;
+        let s = store.scan_all(&FsScanner::default()).unwrap().summary;
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!((s.added, s.updated, s.kept), (1, 1, 0));
     }
@@ -311,7 +323,7 @@ mod tests {
 
         let store = LibraryStore::new(Db::in_memory().unwrap());
         let folder = root.to_string_lossy().to_string();
-        assert_eq!(store.add_folder(&folder, &FsScanner).unwrap().added, 5);
+        assert_eq!(store.add_folder(&folder, &FsScanner::default()).unwrap().added, 5);
 
         std::fs::remove_dir_all(root.join("mount/Album")).unwrap();
         std::fs::remove_dir_all(root.join("deleted")).unwrap();
@@ -321,7 +333,7 @@ mod tests {
         // Root reads a locked folder anyway, and then its Track is simply found.
         let locked_is_readable = std::fs::read_dir(&locked).is_ok();
 
-        let report = store.scan_all(&FsScanner);
+        let report = store.scan_all(&FsScanner::default());
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _ = std::fs::remove_dir_all(&base);
 
@@ -468,27 +480,27 @@ mod tests {
         let folder = root.to_string_lossy().to_string();
         let counts = |s: &crate::models::ScanSummary| (s.added, s.updated, s.removed, s.total);
 
-        let first = store.add_folder(&folder, &FsScanner).unwrap();
+        let first = store.add_folder(&folder, &FsScanner::default()).unwrap();
         assert_eq!(counts(&first), (2, 0, 0, 2));
 
         // The first full rescan of a library scanned by an older scanner
         // version re-reads every file once...
-        let upgrade = store.scan_all(&FsScanner).unwrap();
+        let upgrade = store.scan_all(&FsScanner::default()).unwrap();
         assert_eq!(counts(&upgrade.summary), (0, 2, 0, 2));
         // ...and after that unchanged files are skipped.
-        let again = store.scan_all(&FsScanner).unwrap();
+        let again = store.scan_all(&FsScanner::default()).unwrap();
         assert_eq!(counts(&again.summary), (0, 0, 0, 2));
 
         std::fs::write(root.join("c.wav"), b"fake").unwrap();
         std::fs::remove_file(root.join("a.mp3")).unwrap();
-        let changed = store.scan_all(&FsScanner).unwrap();
+        let changed = store.scan_all(&FsScanner::default()).unwrap();
         assert_eq!((changed.summary.added, changed.summary.removed, changed.summary.total), (1, 1, 2));
         let titles: Vec<_> = store.list_tracks().unwrap().into_iter().map(|t| t.title).collect();
         assert!(titles.contains(&"b".to_string()) && titles.contains(&"c".to_string()) && !titles.contains(&"a".to_string()));
 
         // A folder that's gone (unmounted drive) must not wipe its tracks.
         std::fs::remove_dir_all(&root).unwrap();
-        let missing = store.scan_all(&FsScanner).unwrap();
+        let missing = store.scan_all(&FsScanner::default()).unwrap();
         assert_eq!(missing.summary.removed, 0);
         assert_eq!(missing.failed.len(), 1);
         assert_eq!(store.list_tracks().unwrap().len(), 2);

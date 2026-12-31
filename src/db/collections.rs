@@ -88,6 +88,26 @@ pub fn remove_from_playlist(conn: &Connection, id: i64, position: i64) -> rusqli
     Ok(())
 }
 
+/// Points everything the user said about `old` at `new`, for a file that moved. An entry that would repeat a
+/// Track in its playlist is dropped.
+pub fn follow_track(conn: &Connection, old: &str, new: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE OR IGNORE favorites SET track_id = ?2 WHERE track_id = ?1", [old, new])?;
+    conn.execute("DELETE FROM favorites WHERE track_id = ?1", [old])?;
+    conn.execute(
+        "UPDATE playlist_tracks SET track_id = ?2 WHERE track_id = ?1
+             AND playlist_id NOT IN (SELECT playlist_id FROM playlist_tracks WHERE track_id = ?2)",
+        [old, new],
+    )?;
+    let repeats: Vec<(i64, i64)> = conn
+        .prepare("SELECT playlist_id, position FROM playlist_tracks WHERE track_id = ?1")?
+        .query_map([old], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, position) in repeats {
+        remove_from_playlist(conn, id, position)?;
+    }
+    Ok(())
+}
+
 /// Moves the entry at `from` to sit at `to`; the ones between shift by one to make room.
 pub fn move_in_playlist(conn: &Connection, id: i64, from: i64, to: i64) -> rusqlite::Result<()> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1", [id], |r| r.get(0))?;

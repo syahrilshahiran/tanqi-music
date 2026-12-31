@@ -41,7 +41,7 @@ pub fn use_library_state() -> LibraryState {
     let mut artist_pictures = use_signal(HashMap::<String, String>::new);
     let mut loading = use_signal(|| true);
     let mut scanning = use_signal(|| false);
-    let mut status = use_signal(|| None::<String>);
+    let mut status = use_signal(|| app_lib::app::startup_notice().map(String::from));
     let mut error = use_signal(|| None::<String>);
 
     let load = use_callback(move |_: ()| {
@@ -60,7 +60,7 @@ pub fn use_library_state() -> LibraryState {
             loading.set(false);
         });
     });
-    // The startup Scan may still be running. Subscribed before the first load, so whatever that misses is heard of.
+    // After every Scan; the one at startup may still be running. Subscribed before the first load, so whatever that misses is heard of.
     let changes = use_hook(|| app_lib::app::library_changes().subscribe());
     use_hook(move || load.call(()));
     use_future(move || {
@@ -81,6 +81,9 @@ pub fn use_library_state() -> LibraryState {
                 Ok(report) => {
                     let s = report.summary;
                     let mut parts = vec![format!("{} added", s.added)];
+                    if s.moved > 0 {
+                        parts.push(format!("{} moved", s.moved));
+                    }
                     if s.updated > 0 {
                         parts.push(format!("{} updated", s.updated));
                     }
@@ -94,7 +97,7 @@ pub fn use_library_state() -> LibraryState {
                         parts.push(format!("{} unavailable", plural(report.failed.len(), "folder")));
                     }
                     status.set(Some(format!("Scanned {}: {}", plural(s.total, "file"), parts.join(", "))));
-                    load.call(());
+                    app_lib::app::library_changed();
                 }
                 Err(e) => error.set(Some(e)),
             }
@@ -107,7 +110,7 @@ pub fn use_library_state() -> LibraryState {
             match api::pick_local_audio_folder().await {
                 Ok(None) => {} // cancelled
                 Ok(Some(folder)) => run_scan.call(Box::pin(async move {
-                    with_store(move |s| s.add_folder(&folder, &FsScanner)).await.map(ScanReport::from)
+                    with_store(move |s| s.add_folder(&folder, &FsScanner::default())).await.map(ScanReport::from)
                 })),
                 Err(e) => error.set(Some(e)),
             }
@@ -115,14 +118,14 @@ pub fn use_library_state() -> LibraryState {
     });
     let add_path = use_callback(move |folder: String| {
         run_scan.call(Box::pin(async move {
-            with_store(move |s| s.add_folder(&folder, &FsScanner)).await.map(ScanReport::from)
+            with_store(move |s| s.add_folder(&folder, &FsScanner::default())).await.map(ScanReport::from)
         }));
     });
-    let rescan = use_callback(move |_: ()| run_scan.call(Box::pin(with_store(|s| s.scan_all(&FsScanner)))));
+    let rescan = use_callback(move |_: ()| run_scan.call(Box::pin(with_store(|s| s.scan_all(&FsScanner::default())))));
     let remove_folder = use_callback(move |folder: String| {
         spawn(async move {
             match with_store(move |s| s.remove_folder(&folder)).await {
-                Ok(()) => load.call(()),
+                Ok(()) => app_lib::app::library_changed(),
                 Err(e) => error.set(Some(e)),
             }
         });

@@ -10,6 +10,9 @@ pub struct ScanSummary {
     pub added: usize,
     pub updated: usize,
     pub removed: usize,
+    /// Files found at another path than before; what was saved for them went along.
+    #[serde(default)]
+    pub moved: usize,
     /// Tracks left as they were because their file couldn't be read: its subfolder was unreadable or empty
     /// (an unmounted drive), or it held a web page instead of music (a failing network share).
     #[serde(default)]
@@ -21,7 +24,7 @@ pub struct ScanSummary {
 impl ScanSummary {
     /// Whether the Library is any different after the Scan.
     pub fn changed(&self) -> bool {
-        self.added + self.updated + self.removed > 0
+        self.added + self.updated + self.removed + self.moved > 0
     }
 }
 
@@ -247,7 +250,7 @@ pub fn clean_guidance(text: &str) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct DataSize {
     /// The database (library index and every saved analysis, translation,
-    /// favorite and playlist).
+    /// favorite and playlist), with its backups.
     pub database_bytes: u64,
     /// Cover images saved next to it.
     pub covers_bytes: u64,

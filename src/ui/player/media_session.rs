@@ -131,7 +131,8 @@ pub fn use_mpris(player: Player) {
                         // The first check is the startup Scan the backend left to us.
                         let first = std::mem::replace(&mut startup, false);
                         if granted && (first || was_missing || cmd.action == "permissionsGranted") {
-                            let _ = app_lib::with_store(|s| s.scan_all(&app_lib::scanner::FsScanner)).await;
+                            let _ = app_lib::with_store(|s| s.scan_all(&app_lib::scanner::FsScanner::default())).await;
+                            app_lib::app::library_changed();
                             home += 1;
                         }
                     }
@@ -162,7 +163,7 @@ pub fn use_mpris(player: Player) {
             (player.shuffle)(),
             (player.repeat)(),
             (player.volume)(),
-            (player.queue)().len(),
+            player.queue.read().len(),
         );
         push_now_playing(player.now_playing());
     });

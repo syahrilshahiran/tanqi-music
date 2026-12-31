@@ -12,6 +12,7 @@ pub mod lyrics_analyzer;
 mod lrclib;
 pub mod metadata;
 pub mod models;
+pub mod moves;
 pub mod mpris;
 mod musicbrainz;
 pub mod lyrics_ai;
@@ -72,13 +73,21 @@ where
 }
 
 /// Runs a Lyrics analyzer call on the app's tokio runtime and awaits it from
-/// whatever executor the UI is on.
+/// whatever executor the UI is on. Dropping this stops the call, and with it the request to the AI.
 pub async fn with_analyzer<T, Fut>(f: impl FnOnce(&'static lyrics_analyzer::LyricsAnalyzer<http::ReqwestHttp>) -> Fut + Send + 'static) -> T
 where
     T: Send + 'static,
     Fut: Future<Output = T> + Send + 'static,
 {
-    run(async move { f(app::lyrics_analyzer()).await }).await
+    struct StopOnDrop(tokio::task::AbortHandle);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = runtime().spawn(async move { f(app::lyrics_analyzer()).await });
+    let _stop = StopOnDrop(task.abort_handle());
+    task.await.expect("backend task panicked")
 }
 
 /// Opens the database, starts MPRIS and kicks off a library rescan.
@@ -87,7 +96,12 @@ pub fn init_backend() {
     let dir = app::app_data_dir();
     #[cfg(all(target_os = "android", not(test)))]
     secret::leave_backup();
-    let conn = db::init_db(&dir).expect("failed to initialize database");
+    let (conn, opened) = db::open_or_recover(&dir, &app::backups_dir()).expect("failed to initialize database");
+    app::set_startup_notice(match opened {
+        db::Opened::AsUsual => None,
+        db::Opened::FromBackup => Some("Your library data was damaged, so Tanqi went back to its last backup. Changes since then may be missing."),
+        db::Opened::Empty => Some("Your library data was damaged and there was no backup, so Tanqi started fresh. Your music files are untouched."),
+    });
     // Reads get their own connection so a Scan's writes don't stall them; fall back to the one connection.
     app::init_db(match db::open_reader(&dir) {
         Ok(reader) => db::Db::with_reader(conn, reader),
@@ -95,6 +109,11 @@ pub fn init_backend() {
             eprintln!("read-only database connection unavailable ({e}); sharing one connection");
             db::Db::new(conn)
         }
+    });
+    runtime().spawn_blocking(move || match db::back_up_if_due(&dir, &app::backups_dir()) {
+        Ok(true) => log::info!("backed up the database"),
+        Ok(false) => {}
+        Err(e) => log::warn!("couldn't back up the database: {e}"),
     });
     // Lookup answers past their time are dropped at startup.
     let _ = app::db().with(db::cache_prune);
@@ -111,8 +130,8 @@ pub fn init_backend() {
     // without it would drop every Track; see `scanner::set_storage_readable`).
     #[cfg(not(target_os = "android"))]
     runtime().spawn(async {
-        match with_store(|s| s.scan_all(&scanner::FsScanner)).await {
-            Ok(report) if report.summary.changed() => app::library_changes().send_modify(|n| *n += 1),
+        match with_store(|s| s.scan_all(&scanner::FsScanner::default())).await {
+            Ok(report) if report.summary.changed() => app::library_changed(),
             Ok(_) => {}
             Err(e) => log::warn!("startup library rescan failed: {e}"),
         }

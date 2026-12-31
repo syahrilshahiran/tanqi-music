@@ -118,6 +118,32 @@ pub(super) fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_playlist_tracks ON playlist_tracks(playlist_id, position);
 
+        CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id);
+
+        -- What a Track in a favorite or playlist looked like when its file went, so it is recognised if the
+        -- file turns up somewhere else in a later Scan.
+        CREATE TABLE IF NOT EXISTS departed_tracks (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT,
+            album_artist TEXT,
+            track_no INTEGER,
+            disc_no INTEGER,
+            duration_ms INTEGER,
+            mtime INTEGER
+        );
+
+        -- Each played Track's waveform (one byte a bar, 255 the loudest) and exact length, as reading a whole song
+        -- for them takes a while. Good for as long as the file has this mtime (in nanoseconds) and size.
+        CREATE TABLE IF NOT EXISTS outlines (
+            track_id TEXT PRIMARY KEY,
+            mtime INTEGER NOT NULL,
+            size INTEGER NOT NULL,
+            peaks BLOB NOT NULL,
+            seconds REAL NOT NULL
+        );
+
         -- Saved headphone corrections: the pasted parametric EQ export, kept verbatim and named for the
         -- earphone or headphone it is for.
         CREATE TABLE IF NOT EXISTS headphone_profiles (

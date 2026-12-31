@@ -125,6 +125,10 @@ pub(super) fn decode_source(source: Box<dyn MediaSource>, excerpt_seconds: f32, 
 /// Downmixes a decoded packet to mono by averaging channels - bass/treble
 /// balance is what this feature cares about, not stereo image.
 fn append_mono_samples(decoded: &AudioBufferRef, out: &mut Vec<f32>, sink: &mut dyn FnMut(&[f32], usize, u32), sample_rate: u32) {
+    // The first Vorbis packet holds no sound, and Symphonia can't copy nothing in stereo.
+    if decoded.frames() == 0 {
+        return;
+    }
     let spec = *decoded.spec();
     let channels = spec.channels.count().max(1);
     let mut sample_buf = SampleBuffer::<f32>::new(decoded.frames() as u64, spec);

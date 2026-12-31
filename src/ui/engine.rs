@@ -23,3 +23,16 @@ pub fn volume_gain(volume: f32, muted: bool) -> f32 {
 pub fn waveform_from(v: &Value) -> Vec<f32> {
     v.as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    /// The engine's own tests (`assets/engine.test.js`), for whoever has Node.
+    #[test]
+    fn the_engine_passes_its_own_tests() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/engine.test.js");
+        match std::process::Command::new("node").args(["--test", file]).output() {
+            Ok(out) => assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout)),
+            Err(e) => eprintln!("skipped, Node isn't available: {e}"),
+        }
+    }
+}

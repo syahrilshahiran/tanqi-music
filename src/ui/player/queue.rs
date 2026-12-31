@@ -9,7 +9,7 @@ impl Player {
         let Some(idx) = (self.current_index)() else { return false };
         let repeat = (self.repeat)();
         repeat == RepeatMode::One
-            || resolve_next_index(idx, (self.queue)().len(), self.shuffle_order_if_on().as_ref(), repeat).is_some()
+            || resolve_next_index(idx, self.queue.read().len(), self.shuffle_order_if_on().as_ref(), repeat).is_some()
     }
 
     /// Previous always has something to do while a Track is up: on the first one it restarts it.
@@ -25,11 +25,11 @@ impl Player {
         }
     }
 
-    /// Downloads/decodes the track after `index` ahead of time. A failure
+    /// Has the engine open the track after `index` ahead of time. A failure
     /// just means that transition isn't gapless.
     pub(super) fn schedule_prefetch(&self, index: usize) {
         let mut this = *self;
-        let queue = this.queue.peek().clone();
+        let queue = this.queue.peek();
         let next_idx = resolve_next_index(index, queue.len(), this.shuffle_order_if_on_peek().as_ref(), *this.repeat.peek());
         let token = *this.next_token.peek() + 1;
         this.next_token.set(token);
@@ -39,17 +39,12 @@ impl Player {
             return;
         };
         let Some(track) = queue.get(ni).cloned() else { return };
+        drop(queue);
         let existing = this.next_info.peek().clone();
         if let Some(existing) = existing {
             if existing.id == track.id {
-                let mut info = existing;
-                info.index = ni;
-                let key = info.id.clone();
-                let norm = norm_db(&info.analysis);
-                this.next_info.set(Some(info));
-                // Same track already requested: the engine re-arms.
-                // (URL isn't needed again - the engine keeps its buffer.)
-                cmd("setNext", json!({"key": key, "url": "", "normDb": norm}));
+                this.next_info.set(Some(NextInfo { index: ni, ..existing }));
+                self.refresh_next();
                 return;
             }
         }
@@ -60,10 +55,25 @@ impl Player {
             if token != *this.next_token.peek() {
                 return;
             }
-            let norm = norm_db(&analysis);
+            let (norm, eq) = (norm_db(&analysis), this.next_eq(&analysis));
             this.next_info.set(Some(NextInfo { index: ni, id: track.id.clone(), analysis }));
-            cmd("setNext", json!({"key": track.id, "url": url, "normDb": norm}));
+            cmd("setNext", json!({"key": track.id, "url": url, "normDb": norm, "eq": eq}));
         });
+    }
+
+    /// Tells the engine the level and EQ of the next Track again; it keeps the audio it has for it.
+    pub(super) fn refresh_next(&self) {
+        let Some(info) = self.next_info.peek().clone() else { return };
+        cmd("setNext", json!({"key": info.id, "url": "", "normDb": norm_db(&info.analysis), "eq": self.next_eq(&info.analysis)}));
+    }
+
+    /// The EQ a Track will start with; null when the user set the sliders, which then stay as they are.
+    fn next_eq(&self, analysis: &Option<AudioAnalysis>) -> Value {
+        if *self.user_touched_eq.peek() {
+            return Value::Null;
+        }
+        let (bands, preamp) = self.suggested_for(analysis);
+        json!({"bands": bands.iter().map(|b| json!({"freq": b.freq, "gain": b.gain, "q": b.q})).collect::<Vec<_>>(), "preampDb": preamp})
     }
 
     pub(super) fn shuffle_order_if_on_peek(&self) -> Option<Vec<usize>> {

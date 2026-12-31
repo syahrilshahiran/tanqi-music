@@ -9,12 +9,14 @@ pub use dioxus::desktop as host;
 #[cfg(feature = "mobile")]
 pub use dioxus::mobile as host;
 
+use app_lib::audio::stream;
 use host::{wry::http::Response, Config};
 use std::borrow::Cow;
 
 const MAIN_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/main.css"));
 const BOOT_JS: &str = include_str!("../assets/boot.js");
 const KEYS_JS: &str = include_str!("../assets/keys.js");
+const PIECES_JS: &str = include_str!("../assets/pieces.js");
 const ENGINE_JS: &str = include_str!("../assets/engine.js");
 const REORDER_JS: &str = include_str!("../assets/reorder.js");
 const DISMISS_JS: &str = include_str!("../assets/dismiss.js");
@@ -32,7 +34,7 @@ fn main() {
     app_lib::init_backend();
 
     let head = format!(
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><style>{MAIN_CSS}</style><script>{BOOT_JS}</script><script>{KEYS_JS}</script><script>{ENGINE_JS}</script><script>{REORDER_JS}</script><script>{DISMISS_JS}</script><script>{DRAWER_JS}</script><script>{PREVIEW_JS}</script>"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><style>{MAIN_CSS}</style><script>{BOOT_JS}</script><script>{KEYS_JS}</script><script>{PIECES_JS}</script><script>{ENGINE_JS}</script><script>{REORDER_JS}</script><script>{DISMISS_JS}</script><script>{DRAWER_JS}</script><script>{PREVIEW_JS}</script>"
     );
 
     let mut cfg = Config::new().with_custom_head(head).with_asynchronous_custom_protocol("tq", |_id, request, responder| {
@@ -95,11 +97,13 @@ fn mime_for(path: &str) -> &'static str {
         Some("wav") => "audio/wav",
         Some("mp3") => "audio/mpeg",
         Some("m4a") | Some("aac") => "audio/mp4",
+        Some("ogg") => "audio/ogg",
         _ => "application/octet-stream",
     }
 }
 
-/// `tq://localhost/file?path=..` streams local audio and cover art.
+/// `tq://localhost/file?path=..` gives local audio and cover art as they are, `/pcm?path=..` a stretch of a song as
+/// samples (see `audio::stream`), and `/outline?path=..` its waveform and length.
 async fn handle_protocol(uri: &str) -> Response<Cow<'static, [u8]>> {
     let path = uri.split_once("//").map(|(_, r)| r).and_then(|r| r.find('/').map(|i| &r[i..])).unwrap_or("/");
     let route = path.split('?').next().unwrap_or("/");
@@ -113,7 +117,7 @@ async fn handle_protocol(uri: &str) -> Response<Cow<'static, [u8]>> {
                 return respond(403, "text/plain", b"not a servable file type".to_vec());
             }
             match tokio::fs::read(&file).await {
-                // The body of a failure is what the player shows (`fetchDecode` in engine.js).
+                // The body of a failure is what the player shows (`get` in engine.js).
                 Ok(bytes) if mime.starts_with("audio/") && app_lib::audio::is_web_page(&bytes) => {
                     log::warn!("{file} holds a web page, not audio");
                     respond(502, "text/plain", app_lib::audio::WEB_PAGE_MESSAGE.into())
@@ -125,8 +129,47 @@ async fn handle_protocol(uri: &str) -> Response<Cow<'static, [u8]>> {
                 Err(e) => respond(404, "text/plain", e.to_string().into_bytes()),
             }
         }
+        "/pcm" | "/outline" => {
+            let (Some(file), number) = (query_param(uri, "path"), |key| query_param(uri, key).and_then(|v| v.parse::<u64>().ok())) else {
+                return respond(400, "text/plain", b"missing path".to_vec());
+            };
+            if !mime_for(&file).starts_with("audio/") {
+                return respond(403, "text/plain", b"not a servable file type".to_vec());
+            }
+            if route == "/outline" {
+                let turn = number("turn");
+                return match blocking(move || app_lib::commands::outline(&file, turn)).await {
+                    Ok(o) => respond(200, "application/json", serde_json::to_vec(&o).unwrap_or_default()),
+                    Err(e) => respond(500, "text/plain", e.into_bytes()),
+                };
+            }
+            let (Some(rate @ 8_000..=768_000), Some(from), Some(frames)) = (number("rate"), number("from"), number("frames")) else {
+                return respond(400, "text/plain", b"missing rate, from or frames".to_vec());
+            };
+            let frames = frames.min(rate * MAX_PIECE_SECONDS) as usize;
+            app_lib::runtime().spawn(async {
+                tokio::time::sleep(stream::IDLE + std::time::Duration::from_secs(1)).await;
+                stream::close_idle();
+            });
+            match blocking(move || stream::piece(&file, rate as u32, from, frames).map(|p| p.to_bytes())).await {
+                Ok(bytes) => respond(200, "application/octet-stream", bytes),
+                // engine.js then has the webview decode the file from `/file`, which also has the reasons in words.
+                Err(stream::Refused::Unsuitable(why)) => {
+                    log::info!("{why}: left to the webview to decode");
+                    respond(415, "text/plain", why.into_bytes())
+                }
+                Err(stream::Refused::Failed(why)) => respond(500, "text/plain", why.into_bytes()),
+            }
+        }
         _ => respond(404, "text/plain", b"not found".to_vec()),
     }
+}
+
+const MAX_PIECE_SECONDS: u64 = 60;
+
+/// Decoding is work, which the async threads are not for.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.expect("decoding panicked")
 }
 
 #[cfg(test)]
