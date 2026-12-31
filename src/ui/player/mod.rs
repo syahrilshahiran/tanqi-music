@@ -677,7 +677,6 @@ impl Player {
         this.load_token.set(t);
         this.pending.set(None);
         self.reset_prefetch();
-        this.next_info.set(None);
         cmd("stop", json!({}));
         this.last_toggle.set(Some(std::time::Instant::now()));
         this.resume_at.set(Some(0.0));

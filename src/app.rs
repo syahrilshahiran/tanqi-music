@@ -8,7 +8,7 @@ use crate::lyrics_analyzer::LyricsAnalyzer;
 use crate::metadata::Metadata;
 use crate::mpris::{MprisCommand, MprisHandle};
 use std::sync::OnceLock;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 static DB: OnceLock<Db> = OnceLock::new();
 static STORE: OnceLock<LibraryStore> = OnceLock::new();
@@ -57,6 +57,13 @@ pub fn mpris() -> Option<&'static MprisHandle> {
 /// Where the MPRIS thread publishes D-Bus control requests; UI subscribes.
 pub fn mpris_events() -> &'static broadcast::Sender<MprisCommand> {
     MPRIS_EVENTS.get_or_init(|| broadcast::channel(64).0)
+}
+
+/// Goes up when the startup Scan changed the Library, which the page may have read before it was done.
+/// A `watch`, so a change made before anyone looked is still there to be seen.
+pub fn library_changes() -> &'static watch::Sender<u32> {
+    static CHANGES: OnceLock<watch::Sender<u32>> = OnceLock::new();
+    CHANGES.get_or_init(|| watch::channel(0).0)
 }
 
 /// Desktop notification via the system's notification service. Shown from a

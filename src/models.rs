@@ -18,6 +18,13 @@ pub struct ScanSummary {
     pub total: usize,
 }
 
+impl ScanSummary {
+    /// Whether the Library is any different after the Scan.
+    pub fn changed(&self) -> bool {
+        self.added + self.updated + self.removed > 0
+    }
+}
+
 pub const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
 
 /// Which service reads the lyrics: a model on this or another machine (Ollama), or a hosted one reached

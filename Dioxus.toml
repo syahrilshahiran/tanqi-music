@@ -8,6 +8,10 @@
 android_main_activity = "android/MainActivity.kt"
 android_manifest = "android/AndroidManifest.xml"
 
+[android]
+# Android 8: the playback notification and audio focus use what came with it.
+min_sdk = 26
+
 [bundle]
 # Same identifier the data directory uses (see `app::app_data_dir`).
 identifier = "com.tanqi.music"

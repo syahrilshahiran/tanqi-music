@@ -60,7 +60,17 @@ pub fn use_library_state() -> LibraryState {
             loading.set(false);
         });
     });
+    // The startup Scan may still be running. Subscribed before the first load, so whatever that misses is heard of.
+    let changes = use_hook(|| app_lib::app::library_changes().subscribe());
     use_hook(move || load.call(()));
+    use_future(move || {
+        let mut changes = changes.clone();
+        async move {
+            while changes.changed().await.is_ok() {
+                load.call(());
+            }
+        }
+    });
 
     // Runs a scan-like operation with the shared busy flag and a summary line.
     let run_scan = use_callback(move |op: ScanOp| {

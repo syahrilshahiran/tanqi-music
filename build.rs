@@ -140,6 +140,10 @@ fn derive_silver(css: &str) -> String {
 }
 
 fn main() {
+    // Newer Android phones load libraries in 16 KB pages. NDK r28 lines ours up for that by itself, r26 has to be told.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
+    }
     println!("cargo:rerun-if-changed=assets/css");
     println!("cargo:rerun-if-changed=assets/fonts");
     let mut files: Vec<_> = fs::read_dir("assets/css")

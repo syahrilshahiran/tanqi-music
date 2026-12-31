@@ -1,6 +1,6 @@
 [package]
 name = "tanqi-music"
-version = "0.2.0"
+version = "0.2.1"
 description = "探奇 (tanqi) music - local-first music player with EQ analysis and lyrics"
 authors = ["syasha"]
 edition = "2021"

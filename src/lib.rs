@@ -85,6 +85,8 @@ where
 /// Call once, before the UI launches.
 pub fn init_backend() {
     let dir = app::app_data_dir();
+    #[cfg(all(target_os = "android", not(test)))]
+    secret::leave_backup();
     let conn = db::init_db(&dir).expect("failed to initialize database");
     // Reads get their own connection so a Scan's writes don't stall them; fall back to the one connection.
     app::init_db(match db::open_reader(&dir) {
@@ -109,8 +111,10 @@ pub fn init_backend() {
     // without it would drop every Track; see `scanner::set_storage_readable`).
     #[cfg(not(target_os = "android"))]
     runtime().spawn(async {
-        if let Err(e) = with_store(|s| s.scan_all(&scanner::FsScanner)).await {
-            log::warn!("startup library rescan failed: {e}");
+        match with_store(|s| s.scan_all(&scanner::FsScanner)).await {
+            Ok(report) if report.summary.changed() => app::library_changes().send_modify(|n| *n += 1),
+            Ok(_) => {}
+            Err(e) => log::warn!("startup library rescan failed: {e}"),
         }
     });
 }

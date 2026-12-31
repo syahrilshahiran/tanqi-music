@@ -89,7 +89,7 @@ Download a build from the [releases page](https://github.com/syahrilshahiran/tan
 |---|---|
 | `tanqi-music_<version>_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and newer: `sudo apt install ./tanqi-music_<version>_amd64.deb` also installs what it needs |
 | `tanqi-music_<version>_x86_64.AppImage` | Other 64-bit Linux systems from about 2024 on (glibc 2.39 or newer): make it executable and run it |
-| `tanqi-music-<version>-arm64.apk` | Android phones (64-bit ARM, Android 7+) |
+| `tanqi-music-<version>-arm64.apk` | Android phones (64-bit ARM, Android 8+) |
 
 `SHA256SUMS` lists their checksums.
 
@@ -119,7 +119,7 @@ export ANDROID_HOME=~/Android/Sdk
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264
 export JAVA_HOME=~/Android/jdk17
 
-# Phone (64-bit ARM, Android 7+). This runs dx build, then puts the app's own launcher icon in
+# Phone (64-bit ARM, Android 8+). This runs dx build, then puts the app's own launcher icon in
 # (dx would use its default) and signs the APK. It prints where the APK is.
 icons/android-build.sh --release
 
@@ -148,7 +148,7 @@ sudo systemctl restart ollama
 
 Ollama has no password, so only do this on a network you trust.
 
-**Claude or OpenAI-compatible** (OpenAI, Gemini, OpenRouter, Groq, LM Studio, or any service with the OpenAI chat-completions API): choose a service or type its address (usually ending in `/v1`), paste your API key and the model id, then *Test connection*. The key is kept in your system keychain, or a private file in the app's data folder where there isn't one. It is never stored in the settings database and is sent only to that address.
+**Claude or OpenAI-compatible** (OpenAI, Gemini, OpenRouter, Groq, LM Studio, or any service with the OpenAI chat-completions API): choose a service or type its address (usually ending in `/v1`), paste your API key and the model id, then *Test connection*. The key is kept in your system keychain, or a private file in the app's data folder where there isn't one (on Android, one that is left out of the phone's backup). It is never stored in the settings database and is sent only to that address.
 
 ## Good to know
 
@@ -178,6 +178,8 @@ No server of ours, no tracking. What leaves your device:
 | Title, artist | iTunes Search, MusicBrainz | Artwork and release details in Track info |
 | Artist names (only when you press *Artist pictures*) | YouTube Music | Artist photos |
 | Title, artist and lyrics (only when you run the AI) | Your AI provider: your own Ollama by default, or Claude / an OpenAI-compatible service with your key | The AI reading. A hosted provider receives the lyrics and may use your credit or quota |
+
+On Android, the phone's own backup may also copy the app's data (your library list, playlists and settings, but not your AI key) to your Google account, if you have backup switched on.
 
 Each service sees your IP address, like any website. Answers are remembered on your device for a while, so repeat lookups don't go out again.
 

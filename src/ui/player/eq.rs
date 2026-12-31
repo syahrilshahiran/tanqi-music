@@ -121,7 +121,11 @@ impl Player {
     pub fn audio_analysis_switched_off(&self) {
         let mut this = *self;
         this.analysis.set(None);
-        this.next_info.set(None);
+        // The next track was prefetched with its own suggestion and levelling: get it again without.
+        self.reset_prefetch();
+        if let Some(i) = *self.current_index.peek() {
+            self.schedule_prefetch(i);
+        }
         self.reset_eq_to_suggested();
         cmd("setNorm", json!({"db": null}));
     }

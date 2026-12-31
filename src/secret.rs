@@ -22,8 +22,31 @@ mod real {
         format!("ai-key-{}", provider.id())
     }
 
+    #[cfg(not(target_os = "android"))]
     fn file(provider: AiProvider) -> std::path::PathBuf {
         crate::app::app_data_dir().join(account(provider))
+    }
+
+    /// Android copies the app's `files` folder to the user's Google account. A key has no business there, so it
+    /// goes in the folder Android leaves out (`Context.getNoBackupFilesDir`).
+    #[cfg(target_os = "android")]
+    fn file(provider: AiProvider) -> std::path::PathBuf {
+        crate::app::app_data_dir().with_file_name("no_backup").join(account(provider))
+    }
+
+    /// Moves keys saved by 0.2.0 and older out of the folder that is backed up.
+    #[cfg(target_os = "android")]
+    pub fn leave_backup() {
+        for provider in AiProvider::ALL {
+            let (old, new) = (crate::app::app_data_dir().join(account(provider)), file(provider));
+            if !old.exists() {
+                continue;
+            }
+            let moved = std::fs::create_dir_all(new.parent().unwrap_or(&new)).and_then(|()| std::fs::rename(&old, &new));
+            if let Err(e) = moved {
+                log::warn!("couldn't move a saved key out of the backup: {e}");
+            }
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -106,4 +129,10 @@ pub fn set_ai_key(provider: AiProvider, key: &str) -> Result<Stored, String> {
 
 pub fn clear_ai_key(provider: AiProvider) {
     real::clear(provider)
+}
+
+/// Android: keeps saved keys out of the phone's backup. Call at startup.
+#[cfg(all(target_os = "android", not(test)))]
+pub fn leave_backup() {
+    real::leave_backup()
 }

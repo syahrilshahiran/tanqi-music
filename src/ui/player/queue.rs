@@ -74,10 +74,13 @@ impl Player {
         }
     }
 
+    /// Lets go of the prefetched track, here and in the engine. Both have to: `schedule_prefetch` takes a track
+    /// still in `next_info` to be one the engine holds, and doesn't send its address again.
     pub(super) fn reset_prefetch(&self) {
         let mut this = *self;
         let t = *this.next_token.peek() + 1;
         this.next_token.set(t);
+        this.next_info.set(None);
         cmd("setNext", json!(null));
     }
 
@@ -107,7 +110,6 @@ impl Player {
         this.queue.set(queue);
         this.current_index.set(index);
         self.reset_prefetch();
-        this.next_info.set(None);
         if let Some(i) = index {
             self.schedule_prefetch(i);
         }
